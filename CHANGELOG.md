@@ -1,0 +1,32 @@
+# Changelog
+
+All notable bug fixes and enhancements included in **BF1942-DesertCombat-Fixes**.
+
+## [1.0.0] — Initial Public Release
+
+### Engine Binary Patches (`BF1942.exe` v1.61b)
+- **Hook 5 (`0x54baf0`) — Neutralize `ObjectTemplate.sinkInToLandAfterDeathSpeed`**: Replaced the deprecated DICE stub (which ignored its float argument and hard-reset `timeToLiveAfterDeath=10.0`, `fadeStart=8.0`, `fadeAtTimeToLiveAfterDeath=1`) with a clean `ret 4`, preventing silent clobbering of vehicle wreck lifetimes.
+- **Hook 4 (`0x536671` → `.patch` section `0xa96000`) — Dead Body & Vehicle Wreck Physics Stabilization**:
+  - **Dead Soldiers**: Tracks 20 consecutive grounded frames (`|vy| < 0.15 m/s`, `|vx|+|vz| < 0.5 m/s`) before freezing `MobilePhysics`, locking `PhysicsNode`, and clearing `OBJECT_FLAG_COLLISION (0x200)` — eliminating mid-air frozen bodies from explosions while letting players and vehicles walk/drive smoothly over fallen bodies without pushing them.
+  - **Destroyed Vehicles**: Waits 3 seconds post-destruction (12s failsafe + speed ≤ 2 m/s check for falling aircraft), then zeroes velocities, sets `MobilePhysics::setFrozen(1)`, and disables active terrain spring impulses to eliminate infinite wreck jitter while preserving solid cover.
+- **Hooks 1–3 — Tactical AI Radio Rally**: Raised bot radio listen distance (`70m → 200m`) and hooked `BBMoveTo`, `BBPGotoWaypointInfantery`, and `BBPGotoWaypoint2d` so up to 4 nearest friendly bots within 160m rally to the player for 20s on radio calls (`Reinforcements`, `Follow Me`, `Medic`, `Repairs`, `Backup`).
+- **Large Address Aware (`IMAGE_FILE_LARGE_ADDRESS_AWARE`)**: Enabled `0x0020` in the PE header so `BF1942.exe` can address up to 4 GB of RAM on 64-bit Windows, preventing `R6025` / OOM crashes in long high-bot matches.
+
+### Vehicle & Body Permanence
+- **Permanent Vehicle Wrecks**: Set `timeToLiveAfterDeath 20000`, `fadeAtTimeToLiveAfterDeath 0`, and removed clobbering `sinkInToLandAfterDeathSpeed` lines across:
+  - `DC_Final\Archives\objects.rfa` (+ `.bodies_stay` / `.orig`): 56 files / 75 templates fixed (BM-21 Grad, MLRS, Humvee variants, Ural trucks, Shilka, SCUD-B, Stryker, M-109/M-1974/M163, Technicals, tossed turrets, helicopters, jets).
+  - `DesertCombat\Archives\OBJECTS.rfa` (+ `.bodies_stay` / `.orig`): 46 files / 62 templates fixed.
+  - `bf1942\Archives\Objects.rfa`: 32 WW2 vehicles fixed.
+  - Custom DC level vehicles: `M6-Linebacker` (`DC_First_Light.rfa`), `nx_M-923` & `nx_M-923c` (`DC_Al_Nas.rfa`, `DC_Al_Nas_Day2.rfa`).
+- **Bodies Stay Mod Sync**: Updated `CommonSoldierData.inc` permanence across `bf1942`, `DesertCombat`, and `DC_Final`, keeping `.bodies_stay` and `.orig` archive pairs synchronized so toggling Bodies Stay never reverts vehicle or AI fixes.
+
+### AI, Cover & Vehicle Physics
+- **Tank Wrecks as AI Cover**: Added `aiTemplate.addType ITCover` and boosted `coverValue` (`45.0` heavy/medium armor, `25.0` light vehicles) across all land vehicle `AI/Objects.con` files in all 3 mods; raised `Avoid` and `TakeCover` weights in `AIbehaviours.con`.
+- **Core & DesertCombat AI**: Expanded `radio.con`, raised `AIdefault.con` LOD (`200 → 450`), boosted soldier hearing and cover search radius, added missing DC/DC_Final weapon AI templates (`SA-7`, `Skorpion`, `APLandmine`, `SmokeGrenade`, `Binoculars`), tuned sidearm/shotgun AI ranges and `SpecOps`/`Support` battle strengths, and improved DC level `AI.con` sensing & view distance.
+- **Railroad Tracks & Tank Torque**: Disabled snagging collision physics on the 7 flat `railroad_*_m1` track pieces in `bf1942/Objects.rfa` and boosted `c_ETTank` engine torque by `1.35×` so tanks drive smoothly over train tracks and low obstacles.
+
+### Audio, Stability & Launcher
+- **Flag Capture Audio**: Boosted & smoothly soft-limited (`tanh` knee, `-6.5 dBFS` active RMS) all `WeNowHaveControlOver*` and `WeHaveLostControlOf*` WAVs (`11/22/44 kHz`, `USEnglish` & `Iraqi`) into `sound_001.rfa` (`DC_Final` & `DesertCombat`), increased DirectSound channels `32 → 64`, and added `volume 1.0` to `GamePlay.ssc`.
+- **Round-End Crash Fix**: Automatically detects and backs up/removes crashing `.NET` `D3D9Snap` (`d3d9_core.dll` + tiny `d3d9.dll`) shims in favor of pure native DXVK `d3d9.dll`.
+- **Stock `DC_Final` Syntax Fix**: Fixed missing newline in `objects/effects/e_smokegrenade/Effects.con` (`100/6rem ObjectTemplate.`).
+- **Portable Borderless Fullscreen Launcher**: `BF1942DC_Launcher.ps1` + `.bat` wrappers using `$PSScriptRoot`, featuring a dark military preferences GUI and a persistent `EnumWindows` watcher that keeps borderless fullscreen locked across map aborts, ESC menus, and `BlackScreen.exe` restarts.

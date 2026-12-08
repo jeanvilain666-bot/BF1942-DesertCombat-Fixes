@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.rfa
+*.exe
+*.dll
+*.wav
+*.dds
+*.tga
+*.log
+*.dxvk-cache
+launcher_prefs.json
+_bf1942dc_fixes_backup/
+_ai_backups/
+.DS_Store
+Thumbs.db
