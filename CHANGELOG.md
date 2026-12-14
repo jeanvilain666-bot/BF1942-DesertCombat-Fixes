@@ -2,6 +2,16 @@
 
 All notable bug fixes and enhancements included in **BF1942-DesertCombat-Fixes**.
 
+## [1.1.0] — AI Wreck Vaulting & Relocation Portability
+
+### Engine Binary Patches (`BF1942.exe` v1.61b)
+- **Hook 6 (`0x500359` & `0x5016e4` in `Soldier::handleAction`) — AI Soldiers Jump Over Destroyed Tanks & Vehicles**:
+  - Expanded `.patch` PE section from `0x1000` to `0x2000` RWX (`VA 0xa96000..0xa98000`, `SizeOfImage = 0x698000`) to hold executable code (`0xa96000..0xa96fff`) and zero-initialized runtime state (`0xa97000..0xa97fff`: `G_WRECKS[64]`, `G_JUMP_CD[64]`, `G_VAULT_*`).
+  - Updated **Hook 4 (`0x536671`)** so every active destroyed vehicle upserts its `(objPtr, x, y, z, lastTick)` into `G_WRECKS[0..63]` each tick with 1000 ms staleness auto-expiry across round/map transitions.
+  - **Hook 6A (`0x500359`, detection)**: Preserves `ActionBuffer` extraction and filters strictly for grounded (`[ebp+0x416] & 0x40`), on-foot (`[ebp+0x50] == 0`), living (`[ebp+0x105] == 0`) AI soldiers (`Player::getIsAIPlayer()` at `vtable[+0x58]` returns `1`, leaving human players completely untouched) moving forward (`c_PIThrottle > 0.1`) toward an active wreck (`|dy| ≤ 3.0 m`, distance `≤ 5.0 m`, facing `dot > 0.35`, `750 ms` per-soldier cooldown). Clears crouch/prone stance bits (`~0x60`) and injects `c_PIAction = 1.0f`.
+  - **Hook 6B (`0x5016e4`, vault impulse)**: Replaces the normal `6.0 m/s` vertical jump multiplier with `9.2 m/s` (`C_VAULT_VY`) plus a `4.2 m/s` forward leap (`C_VAULT_FWD`) along the soldier's facing vector, producing a clean ~`2.37 m` peak arc that clears tank/APC hulls and lands alive with zero fall-damage deaths.
+- **Portable Launcher Sync**: Synced `$PSScriptRoot` / `%~dp0` launcher scripts for relocated game folders.
+
 ## [1.0.0] — Initial Public Release
 
 ### Engine Binary Patches (`BF1942.exe` v1.61b)

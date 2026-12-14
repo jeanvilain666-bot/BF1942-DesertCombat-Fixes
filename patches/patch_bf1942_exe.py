@@ -1,11 +1,12 @@
 """
 BF1942.exe (v1.61b) x86 binary patcher.
 
-Applies five verified binary enhancements to a clean Battlefield 1942 v1.61b executable:
+Applies six verified binary enhancements to a clean Battlefield 1942 v1.61b executable:
   - Hooks 1-3: Tactical AI radio rally system (200m listen radius, up to 4 friendly bots rally to player)
-  - Hook 4:    Anti-shake vehicle wreck freeze + 20-tick grounded dead-soldier physics lock & collision pass-through
+  - Hook 4:    Anti-shake vehicle wreck freeze + 20-tick grounded dead-soldier physics lock & collision pass-through + wreck registry
   - Hook 5:    Neutralizes deprecated ObjectTemplate.sinkInToLandAfterDeathSpeed (0x54baf0 -> ret 4) so it
                never resets timeToLiveAfterDeath back to 10.0s / fade=1
+  - Hook 6:    AI soldier wreck-vault detection (0x500359) & boosted arc jump (0x5016e4 -> 9.2 m/s up + 4.2 m/s fwd)
   - PE LAA:    Sets IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020) for 4 GB virtual address space on 64-bit Windows
 """
 
@@ -642,8 +643,9 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     )
 
     # ---------------------------------------------------------
-    # 6. Add .patch PE section (VA 0xa96000, size 0x1000) for Hook 4:
-    #    Freeze destroyed vehicle PhysicsNode after settling so tank wrecks never shake!
+    # 6. Add .patch PE section (VA 0xa96000, size 0x2000, RWX):
+    #    - 0xa96000..0xa96fff: Hook 4 (wreck freeze & body ground-lock) + Hook 6A/6B (AI wreck jump)
+    #    - 0xa97000..0xa97fff: Runtime BSS state (G_WRECKS[64], G_JUMP_CD[64], G_VAULT_*)
     # ---------------------------------------------------------
     pe_off = struct.unpack_from("<I", buf, 0x3c)[0]
     nsec = struct.unpack_from("<H", buf, pe_off + 6)[0]
@@ -653,43 +655,63 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
 
     PATCH_RVA = 0x696000
     PATCH_VA = 0x400000 + PATCH_RVA
-    PATCH_RAW_SIZE = 0x1000
+    PATCH_RAW_SIZE = 0x2000
     # Pad file to 0x1000 alignment if needed
     if len(buf) % 0x1000 != 0:
         buf.extend(b"\x00" * (0x1000 - (len(buf) % 0x1000)))
     PATCH_RAW_OFF = len(buf)
 
-    # Update NumberOfSections = 6, SizeOfImage = PATCH_RVA + 0x1000, and enable IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020 -> 4GB RAM)
+    # Update NumberOfSections = 6, SizeOfImage = PATCH_RVA + 0x2000, and enable IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020 -> 4GB RAM)
     struct.pack_into("<H", buf, pe_off + 6, 6)
     chars = struct.unpack_from("<H", buf, pe_off + 22)[0]
     struct.pack_into("<H", buf, pe_off + 22, chars | 0x0020)
-    struct.pack_into("<I", buf, pe_off + 24 + 56, PATCH_RVA + 0x1000)
-    # Write 6th section header (.patch)
+    struct.pack_into("<I", buf, pe_off + 24 + 56, PATCH_RVA + PATCH_RAW_SIZE)
+    # Write 6th section header (.patch, RWX so 0xa97000..0xa97fff serves as zeroed state)
     sec_hdr = struct.pack(
         "<8sIIIIIIHHI",
         b".patch\x00\x00",
-        0x1000,         # VirtualSize
-        PATCH_RVA,      # VirtualAddress
-        PATCH_RAW_SIZE, # SizeOfRawData
-        PATCH_RAW_OFF,  # PointerToRawData
+        PATCH_RAW_SIZE,  # VirtualSize (0x2000)
+        PATCH_RVA,       # VirtualAddress (0x696000 -> VA 0xa96000)
+        PATCH_RAW_SIZE,  # SizeOfRawData (0x2000)
+        PATCH_RAW_OFF,   # PointerToRawData
         0, 0, 0, 0,
-        0x60000020      # IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ
+        0xE0000060       # IMAGE_SCN_CNT_CODE | INITIALIZED_DATA | MEM_EXECUTE | MEM_READ | MEM_WRITE
     )
     new_hdr_off = sec_off + 5 * 40
     assert buf[new_hdr_off:new_hdr_off+40] == b"\x00" * 40, "Section header slot not empty!"
     buf[new_hdr_off:new_hdr_off+40] = sec_hdr
 
-    # Assemble Hook 4 (dead soldier landing + ground-lock + no-collision & vehicle wreck anti-shake)
-    C_3_0      = PATCH_VA + 0x00
-    C_4_0      = PATCH_VA + 0x04
-    C_12_0     = PATCH_VA + 0x08
-    C_1_0      = PATCH_VA + 0x0c
-    C_0_25     = PATCH_VA + 0x10
-    C_NEG_1_25 = PATCH_VA + 0x14
+    # Read-only float constants in .patch + 0x00..0x2f
+    C_3_0          = PATCH_VA + 0x00
+    C_4_0          = PATCH_VA + 0x04
+    C_12_0         = PATCH_VA + 0x08
+    C_1_0          = PATCH_VA + 0x0c
+    C_0_25         = PATCH_VA + 0x10
+    C_NEG_1_25     = PATCH_VA + 0x14
+    C_VAULT_VY     = PATCH_VA + 0x18
+    C_VAULT_FWD    = PATCH_VA + 0x1c
+    C_WRECK_RAD_SQ = PATCH_VA + 0x20
+    C_WRECK_DY_MAX = PATCH_VA + 0x24
+    C_DOT_MIN      = PATCH_VA + 0x28
+    C_THROTTLE_MIN = PATCH_VA + 0x2c
+
+    # Runtime state table in .patch + 0x1000..0x1fff (VA 0xa97000..0xa97fff, zero-initialized)
+    PATCH_DATA_VA  = PATCH_VA + 0x1000
+    G_WRECKS       = PATCH_DATA_VA + 0x000  # 64 slots * 24B = 0x600 {objPtr, x, y, z, lastTick, pad}
+    G_WRECKS_END   = G_WRECKS + 64 * 24
+    G_VAULT_ACTIVE = PATCH_DATA_VA + 0x600  # uint32 (1 if current jump is an AI wreck vault)
+    G_VAULT_FX     = PATCH_DATA_VA + 0x604  # float forward X
+    G_VAULT_FZ     = PATCH_DATA_VA + 0x608  # float forward Z
+    G_JUMP_CD      = PATCH_DATA_VA + 0x610  # 64 slots * 8B = 0x200 {soldierPtr, lastJumpTick}
+    G_JUMP_CD_END  = G_JUMP_CD + 64 * 8
+    G_VAULT_COUNT  = PATCH_DATA_VA + 0x810  # uint32 total triggered AI wreck vaults (diagnostic)
 
     p = Asm(PATCH_VA)
-    p.emit(struct.pack("<ffffff", 3.0, 4.0, 12.0, 1.0, 0.25, -1.25))
-    p.emit(b"\x90" * 8)  # align hook entry to +0x20
+    p.emit(struct.pack(
+        "<12f",
+        3.0, 4.0, 12.0, 1.0, 0.25, -1.25,
+        9.2, 4.2, 25.0, 3.0, 0.35, 0.1,
+    ))  # 48 bytes = 0x30 bytes -> code aligned to +0x30
 
     # ---------------------------------------------------------
     # Hook 4 at 0x536671 (Armor::update):
@@ -792,6 +814,50 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
 
     # --- DEAD VEHICLE PATH ---
     p.label("ws_vehicle")
+    # Register/refresh active destroyed vehicle world position in G_WRECKS[0..63]
+    # so AI soldiers know to vault/jump over it instead of walking into it.
+    p.emit(b"\x50\x51\x52")                                  # push eax; push ecx; push edx
+    p.emit(b"\x8b\x16\x8b\xce\xff\x52\x3c")                  # mov edx, [esi]; mov ecx, esi; call [edx+0x3c] (getAbsXform)
+    p.emit(b"\x85\xc0")                                      # test eax, eax
+    p.jcc(0x84, "ws_veh_reg_pop3")                           # jz ws_veh_reg_pop3
+    p.emit(b"\x53\x57")                                      # push ebx; push edi
+    p.emit(b"\x8b\xf8")                                      # mov edi, eax (Matrix4*)
+    p.emit(b"\xff\x15" + struct.pack("<I", GET_TICK_COUNT_IAT))  # eax = GetTickCount()
+    p.emit(b"\x33\xc9")                                      # xor ecx, ecx (best fallback slot)
+    p.emit(b"\xbb" + struct.pack("<I", G_WRECKS))            # mov ebx, G_WRECKS
+
+    p.label("ws_veh_reg_loop")
+    p.emit(b"\x39\x33")                                      # cmp [ebx], esi
+    p.jcc8(0x74, "ws_veh_reg_store")                         # je ws_veh_reg_store
+    p.emit(b"\x85\xc9")                                      # test ecx, ecx
+    p.jcc8(0x75, "ws_veh_reg_next")                          # jnz ws_veh_reg_next
+    p.emit(b"\x83\x3b\x00")                                  # cmp dword ptr [ebx], 0
+    p.jcc8(0x74, "ws_veh_reg_fb")                            # je ws_veh_reg_fb
+    p.emit(b"\x8b\xd0\x2b\x53\x10")                          # mov edx, eax; sub edx, [ebx+0x10]
+    p.emit(b"\x81\xfa\xe8\x03\x00\x00")                      # cmp edx, 1000
+    p.jcc8(0x76, "ws_veh_reg_next")                          # jbe ws_veh_reg_next
+    p.label("ws_veh_reg_fb")
+    p.emit(b"\x8b\xcb")                                      # mov ecx, ebx
+    p.label("ws_veh_reg_next")
+    p.emit(b"\x83\xc3\x18")                                  # add ebx, 24
+    p.emit(b"\x81\xfb" + struct.pack("<I", G_WRECKS_END))    # cmp ebx, G_WRECKS_END
+    p.jcc8(0x72, "ws_veh_reg_loop")                          # jb ws_veh_reg_loop
+    p.emit(b"\x85\xc9")                                      # test ecx, ecx
+    p.jcc8(0x74, "ws_veh_reg_pop5")                          # jz ws_veh_reg_pop5
+    p.emit(b"\x8b\xd9")                                      # mov ebx, ecx
+
+    p.label("ws_veh_reg_store")
+    p.emit(b"\x89\x33")                                      # mov [ebx], esi
+    p.emit(b"\x8b\x57\x30\x89\x53\x04")                      # x = [edi+0x30] -> [ebx+0x04]
+    p.emit(b"\x8b\x57\x34\x89\x53\x08")                      # y = [edi+0x34] -> [ebx+0x08]
+    p.emit(b"\x8b\x57\x38\x89\x53\x0c")                      # z = [edi+0x38] -> [ebx+0x0c]
+    p.emit(b"\x89\x43\x10")                                  # lastTick = eax -> [ebx+0x10]
+
+    p.label("ws_veh_reg_pop5")
+    p.emit(b"\x5f\x5b")                                      # pop edi; pop ebx
+    p.label("ws_veh_reg_pop3")
+    p.emit(b"\x5a\x59\x58")                                  # pop edx; pop ecx; pop eax
+
     p.emit(b"\x8b\x4e\x60")                                  # mov ecx, [esi+0x60] (MobilePhysics*)
     p.emit(b"\x85\xc9")                                      # test ecx, ecx
     p.jcc(0x84, "ws_done")                                   # jz ws_done
@@ -842,8 +908,157 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     p.emit(b"\x8a\x83\x5c\x01\x00\x00")                      # original: mov al, byte ptr [ebx+0x15c]
     p.jmp_abs(0x536677)                                      # return to Armor::update
 
+    # ---------------------------------------------------------
+    # Hook 6A at 0x500359 (Soldier::handleAction, 34 bytes -> returns to 0x50037b):
+    #   Detect grounded AI soldiers walking forward into an active destroyed vehicle wreck
+    #   and trigger a vault jump over it instead of getting stuck.
+    #   MUST preserve edx ([ebp+0x416] flags), esi (actionBuf->flags), edi, ebp, ebx.
+    # ---------------------------------------------------------
+    p.label("hook_soldier_jump_detect")
+    p.emit(b"\xc7\x05" + struct.pack("<I", G_VAULT_ACTIVE) + b"\x00\x00\x00\x00")  # mov [G_VAULT_ACTIVE], 0
+    # Execute original 0x500359..0x50037b jump-input extraction
+    p.emit(b"\x8b\xc6\x25\x00\x02\x00\x00")                  # mov eax, esi; and eax, 0x200
+    p.jcc8(0x74, "jdet_zero_6c")                             # jz jdet_zero_6c
+    p.emit(b"\x8b\x8c\x24\xb8\x00\x00\x00")                  # mov ecx, [esp+0xb8]
+    p.emit(b"\x89\x4c\x24\x6c")                              # mov [esp+0x6c], ecx
+    p.emit(b"\xf7\xc1\xff\xff\xff\x7f")                      # test ecx, 0x7fffffff (jump float != +/-0.0f?)
+    p.jcc(0x85, "jdet_ret_orig")                             # jnz jdet_ret_orig (already jumping natively)
+    p.jmp8("jdet_after_6c")                                  # jmp jdet_after_6c (channel present, value 0.0f)
+    p.label("jdet_zero_6c")
+    p.emit(b"\xc7\x44\x24\x6c\x00\x00\x00\x00")              # mov dword ptr [esp+0x6c], 0
+    p.label("jdet_after_6c")
+
+    # Fast eligibility checks (do not alter edx/esi before pushing!)
+    p.emit(b"\x83\x7d\x50\x00")                              # cmp dword ptr [ebp+0x50], 0 (in vehicle?)
+    p.jcc(0x85, "jdet_ret_orig")
+    p.emit(b"\x80\xbd\x05\x01\x00\x00\x00")                  # cmp byte ptr [ebp+0x105], 0 (dead?)
+    p.jcc(0x85, "jdet_ret_orig")
+    p.emit(b"\xf6\xc2\x40")                                  # test dl, 0x40 (isOnGround?)
+    p.jcc(0x84, "jdet_ret_orig")
+    p.emit(b"\xd9\x44\x24\x30")                              # fld dword ptr [esp+0x30] (c_PIThrottle)
+    p.emit(b"\xd8\x1d" + struct.pack("<I", C_THROTTLE_MIN))  # fcomp [C_THROTTLE_MIN] (0.1f)
+    p.emit(b"\xdf\xe0\xf6\xc4\x41")                          # fnstsw ax; test ah, 0x41 (<= 0.1f?)
+    p.jcc(0x85, "jdet_ret_orig")
+
+    # Save 5 regs -> stack shift S = 0x14 bytes
+    p.emit(b"\x52\x51\x56\x57\x53")                          # push edx; push ecx; push esi; push edi; push ebx
+    # Verify AI bot (never hijack local human player!) -> [esp + 0x14 + 0x264] = [esp + 0x278]
+    p.emit(b"\x8b\x8c\x24\x78\x02\x00\x00")                  # mov ecx, [esp+0x278] (Player*)
+    p.emit(b"\x85\xc9")                                      # test ecx, ecx
+    p.jcc(0x84, "jdet_pop_ret")
+    p.emit(b"\x8b\x01\xff\x50\x58")                          # call player->vtable[+0x58] (getIsAIPlayer: 1=AI bot, 0=human)
+    p.emit(b"\x84\xc0")                                      # test al, al
+    p.jcc(0x84, "jdet_pop_ret")                              # je jdet_pop_ret (human -> exit)
+
+    # Get soldier Matrix4* into edi, GetTickCount into esi
+    p.emit(b"\x8b\x45\x00\x8b\xcd\xff\x50\x3c")              # ebp->getAbsoluteTransformation()
+    p.emit(b"\x85\xc0")
+    p.jcc(0x84, "jdet_pop_ret")
+    p.emit(b"\x8b\xf8")                                      # mov edi, eax (Matrix4*)
+    p.emit(b"\xff\x15" + struct.pack("<I", GET_TICK_COUNT_IAT))
+    p.emit(b"\x8b\xf0")                                      # mov esi, eax (now)
+
+    # Scan G_WRECKS[0..63] for nearby wreck directly ahead
+    p.emit(b"\xbb" + struct.pack("<I", G_WRECKS))
+    p.label("jdet_w_loop")
+    p.emit(b"\x83\x3b\x00")                                  # cmp dword ptr [ebx], 0
+    p.jcc(0x84, "jdet_w_next")
+    p.emit(b"\x8b\xc6\x2b\x43\x10\x3d\xe8\x03\x00\x00")      # now - lastTick > 1000?
+    p.jcc(0x87, "jdet_w_next")
+    # |wreck.y - soldier.y| <= 3.0f  (fcomp sets ZF=1 after test ah,0x41 ONLY when st(0) > 3.0)
+    p.emit(b"\xd9\x43\x08\xd8\x67\x34\xd9\xe1")              # fld [ebx+8]; fsub [edi+0x34]; fabs
+    p.emit(b"\xd8\x1d" + struct.pack("<I", C_WRECK_DY_MAX))  # fcomp [C_WRECK_DY_MAX]
+    p.emit(b"\xdf\xe0\xf6\xc4\x41")
+    p.jcc(0x84, "jdet_w_next")
+    # dx^2 + dz^2 <= 25.0f (5.0 m radius from wreck center; ZF=1 when > 25.0)
+    p.emit(b"\xd9\x43\x04\xd8\x67\x30\xd8\xc8")              # fld [ebx+4]; fsub [edi+0x30]; fmul st(0), st(0)
+    p.emit(b"\xd9\x43\x0c\xd8\x67\x38\xd8\xc8\xde\xc1")      # fld [ebx+0xc]; fsub [edi+0x38]; fmul st(0), st(0); faddp
+    p.emit(b"\xd8\x1d" + struct.pack("<I", C_WRECK_RAD_SQ))  # fcomp [C_WRECK_RAD_SQ]
+    p.emit(b"\xdf\xe0\xf6\xc4\x41")
+    p.jcc(0x84, "jdet_w_next")
+    # Facing check: dx*fx + dz*fz > 0.35f (fx=[edi+0x20], fz=[edi+0x28])
+    p.emit(b"\xd9\x43\x04\xd8\x67\x30\xd8\x4f\x20")          # fld [ebx+4]; fsub [edi+0x30]; fmul [edi+0x20]
+    p.emit(b"\xd9\x43\x0c\xd8\x67\x38\xd8\x4f\x28\xde\xc1")  # fld [ebx+0xc]; fsub [edi+0x38]; fmul [edi+0x28]; faddp
+    p.emit(b"\xd8\x1d" + struct.pack("<I", C_DOT_MIN))       # fcomp [C_DOT_MIN]
+    p.emit(b"\xdf\xe0\xf6\xc4\x41")
+    p.jcc(0x85, "jdet_w_next")
+    p.jmp8("jdet_cd_check")
+
+    p.label("jdet_w_next")
+    p.emit(b"\x83\xc3\x18")                                  # add ebx, 24
+    p.emit(b"\x81\xfb" + struct.pack("<I", G_WRECKS_END))
+    p.jcc(0x82, "jdet_w_loop")                               # jb jdet_w_loop
+    p.jmp("jdet_pop_ret")
+
+    # Per-soldier 750ms cooldown check in G_JUMP_CD[0..63]
+    p.label("jdet_cd_check")
+    p.emit(b"\x33\xc9")                                      # xor ecx, ecx
+    p.emit(b"\xbb" + struct.pack("<I", G_JUMP_CD))
+    p.label("jdet_cd_loop")
+    p.emit(b"\x39\x2b")                                      # cmp [ebx], ebp
+    p.jcc8(0x74, "jdet_cd_hit")
+    p.emit(b"\x85\xc9")                                      # test ecx, ecx
+    p.jcc8(0x75, "jdet_cd_next")
+    p.emit(b"\x83\x3b\x00")                                  # cmp dword ptr [ebx], 0
+    p.jcc8(0x74, "jdet_cd_fb")
+    p.emit(b"\x8b\xc6\x2b\x43\x04\x3d\xee\x02\x00\x00")      # now - lastJumpTick < 750?
+    p.jcc8(0x72, "jdet_cd_next")
+    p.label("jdet_cd_fb")
+    p.emit(b"\x8b\xcb")                                      # mov ecx, ebx
+    p.label("jdet_cd_next")
+    p.emit(b"\x83\xc3\x08")                                  # add ebx, 8
+    p.emit(b"\x81\xfb" + struct.pack("<I", G_JUMP_CD_END))
+    p.jcc8(0x72, "jdet_cd_loop")
+    p.emit(b"\x85\xc9")
+    p.jcc8(0x74, "jdet_pop_ret")
+    p.emit(b"\x8b\xd9")                                      # mov ebx, ecx
+    p.jmp8("jdet_cd_store")
+
+    p.label("jdet_cd_hit")
+    p.emit(b"\x8b\xc6\x2b\x43\x04\x3d\xee\x02\x00\x00")      # now - lastJumpTick < 750?
+    p.jcc8(0x72, "jdet_pop_ret")
+
+    p.label("jdet_cd_store")
+    p.emit(b"\x89\x2b\x89\x73\x04")                          # mov [ebx], ebp; mov [ebx+4], esi
+
+    # Trigger vault jump (S = 0x14 -> [esp+0x50] at +0x64, [esp+0x6c] at +0x80)
+    p.emit(b"\x83\x64\x24\x64\x9f")                          # and dword ptr [esp+0x64], ~0x60 (stand up from crouch/prone)
+    p.emit(b"\xc7\x84\x24\x80\x00\x00\x00\x00\x00\x80\x3f")  # mov dword ptr [esp+0x80], 1.0f (c_PIAction jump)
+    p.emit(b"\xc7\x05" + struct.pack("<I", G_VAULT_ACTIVE) + b"\x01\x00\x00\x00")
+    p.emit(b"\x8b\x47\x20\xa3" + struct.pack("<I", G_VAULT_FX))
+    p.emit(b"\x8b\x47\x28\xa3" + struct.pack("<I", G_VAULT_FZ))
+    p.emit(b"\xff\x05" + struct.pack("<I", G_VAULT_COUNT))   # inc dword ptr [G_VAULT_COUNT]
+
+    p.label("jdet_pop_ret")
+    p.emit(b"\x5b\x5f\x5e\x59\x5a")                          # pop ebx; pop edi; pop esi; pop ecx; pop edx
+    p.label("jdet_ret_orig")
+    p.jmp_abs(0x50037b)
+
+    # ---------------------------------------------------------
+    # Hook 6B at 0x5016e4 (Soldier::handleAction, 12 bytes -> returns to 0x5016f0):
+    #   Apply 9.2 m/s vault height + 4.2 m/s forward leap when G_VAULT_ACTIVE == 1.
+    # ---------------------------------------------------------
+    p.label("hook_soldier_jump_boost")
+    p.emit(b"\xd8\x8d\x04\x04\x00\x00")                      # fmul dword ptr [ebp+0x404] (ground normal Y)
+    p.emit(b"\x83\x3d" + struct.pack("<I", G_VAULT_ACTIVE) + b"\x00")
+    p.jcc8(0x74, "jboost_normal")
+    p.emit(b"\xc7\x05" + struct.pack("<I", G_VAULT_ACTIVE) + b"\x00\x00\x00\x00")
+    p.emit(b"\xd8\x0d" + struct.pack("<I", C_VAULT_VY))      # fmul [C_VAULT_VY] (9.2f)
+    p.emit(b"\xd9\x05" + struct.pack("<I", G_VAULT_FX))      # fld [G_VAULT_FX]
+    p.emit(b"\xd8\x0d" + struct.pack("<I", C_VAULT_FWD))     # fmul [C_VAULT_FWD] (4.2f)
+    p.emit(b"\xd9\xe0\xd9\x5c\x24\x18")                      # fchs; fstp [esp+0x18] (negated for fchs at 0x5016f4)
+    p.emit(b"\xd9\x05" + struct.pack("<I", G_VAULT_FZ))      # fld [G_VAULT_FZ]
+    p.emit(b"\xd8\x0d" + struct.pack("<I", C_VAULT_FWD))     # fmul [C_VAULT_FWD] (4.2f)
+    p.emit(b"\xd9\xe0\xd9\x5c\x24\x20")                      # fchs; fstp [esp+0x20] (negated for fchs at 0x501704)
+    p.jmp_abs(0x5016f0)
+
+    p.label("jboost_normal")
+    p.emit(b"\xd8\x0d\x5c\xb2\x8e\x00")                      # original: fmul dword ptr [0x8eb25c] (6.0f)
+    p.jmp_abs(0x5016f0)
+
     patch_sec_bytes = p.finalize()
-    print(f".patch section code size: {len(patch_sec_bytes)} / {PATCH_RAW_SIZE} bytes (VA 0x{PATCH_VA:x})")
+    print(f".patch section code size: {len(patch_sec_bytes)} / 4096 bytes (VA 0x{PATCH_VA:x}, state @ 0x{PATCH_DATA_VA:x})")
+    assert len(patch_sec_bytes) <= 0x1000, ".patch code overlapped state table at +0x1000!"
     buf.extend(patch_sec_bytes + b"\x00" * (PATCH_RAW_SIZE - len(patch_sec_bytes)))
 
     # Hook 4 at 0x536671 (6 bytes: mov al, [ebx+0x15c])
@@ -854,6 +1069,14 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     # silently clobbering timeToLiveAfterDeath 20000 on 63+ vehicles (including BM21 Grad!).
     expect_bytes(0x54baf0, "c7815801000000002041c7816001000000000041c6815c01000001c20400")
     patch_bytes(0x54baf0, b"\xc2\x04\x00" + b"\x90" * 27)
+
+    # Hook 6A at 0x500359 (34 bytes -> 0x50037b): AI wreck vault jump detection
+    expect_bytes(0x500359, "8bc6250002000033c90bc1740d8b8c24b8000000894c246ceb08c744246c00000000")
+    patch_bytes(0x500359, make_jmp(0x500359, p.labels["hook_soldier_jump_detect"], 34))
+
+    # Hook 6B at 0x5016e4 (12 bytes -> 0x5016f0): AI wreck vault height + forward impulse boost
+    expect_bytes(0x5016e4, "d88d04040000d80d5cb28e00")
+    patch_bytes(0x5016e4, make_jmp(0x5016e4, p.labels["hook_soldier_jump_boost"], 12))
 
     # Enable IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020) so BF1942.exe gets 4 GB virtual address space on 64-bit Windows
     chars = struct.unpack_from("<H", buf, pe_off + 22)[0]
@@ -866,7 +1089,7 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
 
     with open(exe_path, "wb") as f:
         f.write(buf)
-    print(f"[OK] Patched {exe_path} (LAA enabled, Hooks 1-5 applied, backup at {backup_path})")
+    print(f"[OK] Patched {exe_path} (LAA enabled, Hooks 1-6 applied, backup at {backup_path})")
 
 
 def main() -> None:
