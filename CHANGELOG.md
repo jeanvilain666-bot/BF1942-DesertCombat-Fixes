@@ -2,6 +2,15 @@
 
 All notable bug fixes and enhancements included in **BF1942-DesertCombat-Fixes**.
 
+## [1.2.0] — Pushable Destroyed Tanks & Vehicle Wrecks
+
+### Fixed
+- **Live Vehicles Can Push Away Destroyed Tanks & Armored Wrecks (Binary Hook 7 + Hook 4)**:
+  - Added **Hook 7** (`0x5757c0` in `PhysicsNode::collideWithObject`) in [patches/patch_bf1942_exe.py](patches/patch_bf1942_exe.py): detects collisions in either order between a live vehicle (`mass >= 500 kg`, non-soldier — covering tanks, APCs, armored cars, Humvees, trucks, and jeeps) and a destroyed vehicle wreck.
+  - Dynamically unfreezes (`MobilePhysics::setFrozen(0)`), wakes (`wakeUp()`), and re-enables physics response (`PhysicsNode+0xb8 &= ~1`) on the contacted wreck while disabling unstable native multi-contact mesh launch spikes (`rWreck = 0.0`, `rLive = 0.15`) and applying a `25 ms` rate-limited, `3.5 m/s` capped horizontal bulldozer nudge (`0.85 m/s` delta + `0.25 m/s` anti-snag lift).
+  - Enhanced **Hook 4** (`0x536671`, `ws_vehicle`) with per-tick heavy steel-on-ground scraping drag (`0.85x`), `vy <= 1.25 m/s` vertical pop clamping, a `5.0 m/s` horizontal speed ceiling, live `G_WRECKS[64]` coordinate synchronization (keeping **Hook 6** AI vaulting aligned with moved wrecks), and automatic re-freezing once the wreck comes to rest (`v^2 <= 1.0` after `1.5s`, or `4.5s` failsafe).
+  - Infantry soldiers and objects lighter than `500 kg` cannot push wrecks.
+
 ## [1.1.0] — AI Wreck Vaulting & Relocation Portability
 
 ### Engine Binary Patches (`BF1942.exe` v1.61b)

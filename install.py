@@ -77,7 +77,7 @@ def main() -> int:
     print("=" * 72)
 
     if not args.skip_exe:
-        print("\n[1/7] Patching BF1942.exe (LAA + Hooks 1-5)...")
+        print("\n[1/7] Patching BF1942.exe (LAA + Hooks 1-7)...")
         patch_exe(game_dir, backup_dir, dry_run=args.dry_run)
 
     if not args.skip_ai:
