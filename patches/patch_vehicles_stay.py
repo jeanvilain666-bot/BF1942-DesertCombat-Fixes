@@ -22,23 +22,8 @@ EXCLUDED_DIRS = {
     "deployed_pkm", "nimitz", "enterprise", "shokaku", "yamato", "princeow",
     "fletcher", "hatsuzuki", "gato", "sub7c", "elco80", "elco80raft",
     "type38", "type38raft", "daihatsu", "lcvp", "lcac", "aa_enterprise", "osa-2",
+    "camel1", "camel2",
 }
-
-
-def _find_case_insensitive(base_dir: str, *parts: str) -> str | None:
-    cur = base_dir
-    for part in parts:
-        if not os.path.isdir(cur):
-            return None
-        match = None
-        for item in os.listdir(cur):
-            if item.lower() == part.lower():
-                match = os.path.join(cur, item)
-                break
-        if match is None:
-            return None
-        cur = match
-    return cur
 
 
 def _is_target_vehicle(entry_name: str, txt: str) -> bool:
@@ -173,22 +158,13 @@ def _patch_single_rfa(
 
 
 def apply_vehicles_stay(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
-    targets = [
-        ("bf1942", "Objects.rfa"),
-        ("DesertCombat", "OBJECTS.rfa"),
-        ("DesertCombat", "OBJECTS.rfa.bodies_stay"),
-        ("DesertCombat", "OBJECTS.rfa.orig"),
-        ("DC_Final", "objects.rfa"),
-        ("DC_Final", "objects.rfa.bodies_stay"),
-        ("DC_Final", "objects.rfa.orig"),
-    ]
-    for mod, fn in targets:
-        p = _find_case_insensitive(game_dir, "Mods", mod, "Archives", fn)
+    tag = "[DRY-RUN]" if dry_run else "[OK]"
+    for mod, fn in [("bf1942", "Objects.rfa"), ("DesertCombat", "OBJECTS.rfa"), ("DC_Final", "objects.rfa")]:
+        p = rfa_tool.find_ci(game_dir, "Mods", mod, "Archives", fn)
         if not p:
             continue
-        bk = os.path.join(backup_dir, "Mods", mod, "Archives", fn) if not fn.endswith((".bodies_stay", ".orig")) else None
+        bk = rfa_tool.backup_path_for(game_dir, backup_dir, p)
         cnt = _patch_single_rfa(p, backup_path=bk, dry_run=dry_run)
-        tag = "[DRY-RUN]" if dry_run else "[OK]"
         print(f"  {tag} {mod}/{fn}: {cnt} vehicle/effect files updated")
 
     # Custom level vehicles with valid wreck meshes
@@ -198,10 +174,9 @@ def apply_vehicles_stay(game_dir: str, backup_dir: str, dry_run: bool = False) -
         ("DC_Al_Nas_Day2.rfa", lambda n: "nx_m-923" in n and n.endswith("objects.con")),
     ]
     for lvl_rfa, filt in level_targets:
-        p = _find_case_insensitive(game_dir, "Mods", "DC_Final", "Archives", "BF1942", "levels", lvl_rfa)
+        p = rfa_tool.find_ci(game_dir, "Mods", "DC_Final", "Archives", "BF1942", "levels", lvl_rfa)
         if not p:
             continue
-        bk = os.path.join(backup_dir, "Mods", "DC_Final", "Levels", lvl_rfa)
+        bk = rfa_tool.backup_path_for(game_dir, backup_dir, p)
         cnt = _patch_single_rfa(p, backup_path=bk, entry_filter=filt, force_all_armored=True, dry_run=dry_run)
-        tag = "[DRY-RUN]" if dry_run else "[OK]"
         print(f"  {tag} DC_Final/levels/{lvl_rfa}: {cnt} custom vehicle files updated")

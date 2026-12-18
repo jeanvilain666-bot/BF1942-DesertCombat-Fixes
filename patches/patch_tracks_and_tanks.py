@@ -7,7 +7,6 @@ Railroad track obstacle fix & tank torque boost.
    so re-running never double-boosts!) so tracked vehicles climb low obstacles cleanly.
 """
 
-import os
 import re
 
 from . import rfa_tool
@@ -23,22 +22,6 @@ FLAT_RAILROAD_PIECES = {
 }
 
 TORQUE_MARKER = "rem [bf1942dc-fixes] tank_torque_1.35x"
-
-
-def _find_ci(base_dir: str, *parts: str) -> str | None:
-    cur = base_dir
-    for part in parts:
-        if not os.path.isdir(cur):
-            return None
-        match = None
-        for item in os.listdir(cur):
-            if item.lower() == part.lower():
-                match = os.path.join(cur, item)
-                break
-        if match is None:
-            return None
-        cur = match
-    return cur
 
 
 def _boost_tank_torque(txt: str) -> tuple[str, bool]:
@@ -70,14 +53,10 @@ def apply_tracks_and_tanks(game_dir: str, backup_dir: str, dry_run: bool = False
     targets = [
         ("bf1942", "Objects.rfa", True),
         ("DesertCombat", "OBJECTS.rfa", False),
-        ("DesertCombat", "OBJECTS.rfa.bodies_stay", False),
-        ("DesertCombat", "OBJECTS.rfa.orig", False),
         ("DC_Final", "objects.rfa", False),
-        ("DC_Final", "objects.rfa.bodies_stay", False),
-        ("DC_Final", "objects.rfa.orig", False),
     ]
     for mod, fn, patch_rails in targets:
-        p = _find_ci(game_dir, "Mods", mod, "Archives", fn)
+        p = rfa_tool.find_ci(game_dir, "Mods", mod, "Archives", fn)
         if not p:
             continue
         data, entries = rfa_tool.read_rfa(p)
@@ -100,6 +79,5 @@ def apply_tracks_and_tanks(game_dir: str, backup_dir: str, dry_run: bool = False
                     repls[nm] = new_txt.encode("latin1")
                     tanks += 1
         if repls and not dry_run:
-            bk = os.path.join(backup_dir, "Mods", mod, "Archives", fn) if not fn.endswith((".bodies_stay", ".orig")) else None
-            rfa_tool.patch_rfa(p, repls, backup_path=bk)
+            rfa_tool.patch_rfa(p, repls, backup_path=rfa_tool.backup_path_for(game_dir, backup_dir, p))
         print(f"  {tag} {mod}/{fn}: rails={rails}, tank_engines={tanks}")

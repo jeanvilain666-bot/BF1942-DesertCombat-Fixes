@@ -11,6 +11,8 @@ import os
 import shutil
 import sys
 
+from patches.rfa_tool import find_ci
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Restore original BF1942 files from install.py backup.")
@@ -30,9 +32,13 @@ def main() -> int:
         for fn in files:
             src = os.path.join(root, fn)
             rel = os.path.relpath(src, backup_dir)
-            # Handle special d3d9snap_removed folder
+            parts = rel.split(os.sep)
+            # Handle special d3d9snap_removed folder & legacy Mods/<mod>/Levels/<fn> backups
             if rel.lower().startswith("d3d9snap_removed" + os.sep):
                 dst = os.path.join(game_dir, fn)
+            elif len(parts) == 4 and parts[0].lower() == "mods" and parts[2].lower() == "levels":
+                resolved = find_ci(game_dir, "Mods", parts[1], "Archives", "bf1942", "levels", parts[3])
+                dst = resolved or os.path.join(game_dir, "Mods", parts[1], "Archives", "bf1942", "levels", parts[3])
             else:
                 dst = os.path.join(game_dir, rel)
             tag = "[DRY-RUN]" if args.dry_run else "[RESTORE]"

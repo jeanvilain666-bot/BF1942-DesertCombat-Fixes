@@ -35,32 +35,16 @@ TARGET_WAV_NAMES = {
 }
 
 
-def _find_ci(base_dir: str, *parts: str) -> str | None:
-    cur = base_dir
-    for part in parts:
-        if not os.path.isdir(cur):
-            return None
-        match = None
-        for item in os.listdir(cur):
-            if item.lower() == part.lower():
-                match = os.path.join(cur, item)
-                break
-        if match is None:
-            return None
-        cur = match
-    return cur
-
-
-def boost_wav_pcm16(raw_wav: bytes, target_rms_db: float = -6.5, max_gain_db: float = 9.5) -> tuple[bytes, float, float]:
+def boost_wav_pcm16(raw_wav: bytes, target_rms_db: float = -6.5, max_gain_db: float = 9.5) -> bytes:
     """Boost 16-bit PCM WAV to target active-speech RMS dBFS with smooth tanh soft-limiting."""
     with wave.open(io.BytesIO(raw_wav), "rb") as wf:
         params = wf.getparams()
         if wf.getsampwidth() != 2:
-            return raw_wav, -99.0, -99.0
+            return raw_wav
         pcm = wf.readframes(wf.getnframes())
     samps = struct.unpack(f"<{len(pcm)//2}h", pcm)
     if not samps:
-        return raw_wav, -99.0, -99.0
+        return raw_wav
 
     active = [x for x in samps if abs(x) > 1000] or samps
     rms = (sum(x * x for x in active) / len(active)) ** 0.5
@@ -81,19 +65,16 @@ def boost_wav_pcm16(raw_wav: bytes, target_rms_db: float = -6.5, max_gain_db: fl
         struct.pack_into("<h", out, idx, iv)
         idx += 2
 
-    out_samps = struct.unpack(f"<{len(out)//2}h", out)
-    new_active = [x for x in out_samps if abs(x) > 1000] or out_samps
-    new_rms = (sum(x * x for x in new_active) / len(new_active)) ** 0.5
-    new_db = 20.0 * math.log10(max(1.0, new_rms) / 32768.0)
-
     bio = io.BytesIO()
     with wave.open(bio, "wb") as wf:
         wf.setparams(params)
         wf.writeframes(bytes(out))
-    return bio.getvalue(), cur_db, new_db
+    return bio.getvalue()
 
 
-def _build_boosted_sound001(mod_name: str, src_sound_rfa: str, dst_sound001_rfa: str, backup_dir: str, dry_run: bool) -> int:
+def _build_boosted_sound001(
+    game_dir: str, src_sound_rfa: str, dst_sound001_rfa: str, backup_dir: str, dry_run: bool
+) -> int:
     data, entries = rfa_tool.read_rfa(src_sound_rfa)
     boosted_map = {}
     for e in entries:
@@ -101,15 +82,14 @@ def _build_boosted_sound001(mod_name: str, src_sound_rfa: str, dst_sound001_rfa:
         base = nl.split("/")[-1]
         if base in TARGET_WAV_NAMES and any(f"/{lang}/" in nl for lang in ("usenglish", "iraqi")):
             raw = rfa_tool.extract_entry(data, e)
-            new_raw, _, _ = boost_wav_pcm16(raw)
-            boosted_map[nl] = (e[0], new_raw)
+            boosted_map[nl] = (e[0], boost_wav_pcm16(raw))
 
     if dry_run:
         return len(boosted_map)
 
     items = []
     if os.path.exists(dst_sound001_rfa):
-        bk = os.path.join(backup_dir, "Mods", mod_name, "Archives", "sound_001.rfa")
+        bk = rfa_tool.backup_path_for(game_dir, backup_dir, dst_sound001_rfa)
         if not os.path.exists(bk):
             os.makedirs(os.path.dirname(bk), exist_ok=True)
             shutil.copy2(dst_sound001_rfa, bk)
@@ -154,10 +134,10 @@ def apply_audio_and_bugs(game_dir: str, backup_dir: str, dry_run: bool = False) 
 
     # 2. Boost flag-capture/loss WAVs into sound_001.rfa
     for mod in ["DC_Final", "DesertCombat"]:
-        src = _find_ci(game_dir, "Mods", mod, "Archives", "sound.rfa")
+        src = rfa_tool.find_ci(game_dir, "Mods", mod, "Archives", "sound.rfa")
         if src:
             dst = os.path.join(os.path.dirname(src), "sound_001.rfa")
-            n = _build_boosted_sound001(mod, src, dst, backup_dir, dry_run)
+            n = _build_boosted_sound001(game_dir, src, dst, backup_dir, dry_run)
             print(f"  {tag} {mod}/sound_001.rfa: {n} boosted flag-capture/loss WAV entries")
 
     # 3. Raise Sound.con software channels 32 -> 64
@@ -166,23 +146,25 @@ def apply_audio_and_bugs(game_dir: str, backup_dir: str, dry_run: bool = False) 
         ("Mods", "bf1942", "Settings", "Profiles", "Default", "Sound.con"),
         ("Mods", "bf1942", "Settings", "Default", "SoundHigh.con"),
     ]:
-        sp = _find_ci(game_dir, *rel)
+        sp = rfa_tool.find_ci(game_dir, *rel)
         if not sp:
             continue
-        txt = open(sp, "r", encoding="latin1", errors="replace").read()
+        with open(sp, "r", encoding="latin1", errors="replace") as f:
+            txt = f.read()
         new_txt = re.sub(r"(?im)^game\.setChannels\s+\d+", "game.setChannels 64", txt)
         if new_txt != txt:
             if not dry_run:
-                bk = os.path.join(backup_dir, *rel)
+                bk = rfa_tool.backup_path_for(game_dir, backup_dir, sp)
                 if not os.path.exists(bk):
                     os.makedirs(os.path.dirname(bk), exist_ok=True)
                     shutil.copy2(sp, bk)
-                open(sp, "w", encoding="latin1").write(new_txt)
+                with open(sp, "w", encoding="latin1") as f:
+                    f.write(new_txt)
             print(f"  {tag} Set game.setChannels 64 in {'/'.join(rel)}")
 
     # 4. Explicit volume 1.0 on GamePlay.ssc (GainControlPoint & LoseControlPoint)
     for mod in ["DesertCombat", "bf1942"]:
-        gp = _find_ci(game_dir, "Mods", mod, "Archives", "bf1942", "Game.rfa")
+        gp = rfa_tool.find_ci(game_dir, "Mods", mod, "Archives", "bf1942", "Game.rfa")
         if not gp:
             continue
         data, entries = rfa_tool.read_rfa(gp)
@@ -195,14 +177,12 @@ def apply_audio_and_bugs(game_dir: str, backup_dir: str, dry_run: bool = False) 
                     if new_txt != txt:
                         repls[e[0]] = new_txt.encode("latin1")
         if repls and not dry_run:
-            rfa_tool.patch_rfa(gp, repls, backup_path=os.path.join(backup_dir, "Mods", mod, "Archives", "bf1942", os.path.basename(gp)))
+            rfa_tool.patch_rfa(gp, repls, backup_path=rfa_tool.backup_path_for(game_dir, backup_dir, gp))
         print(f"  {tag} {mod}/Game.rfa GamePlay.ssc: {len(repls)} entries updated")
 
     # 5. Fix stock DC_Final syntax bug in e_smokegrenade/Effects.con
-    for fn in ["objects.rfa", "objects.rfa.bodies_stay", "objects.rfa.orig"]:
-        dcf_obj = _find_ci(game_dir, "Mods", "DC_Final", "Archives", fn)
-        if not dcf_obj:
-            continue
+    dcf_obj = rfa_tool.find_ci(game_dir, "Mods", "DC_Final", "Archives", "objects.rfa")
+    if dcf_obj:
         data, entries = rfa_tool.read_rfa(dcf_obj)
         repls = {}
         for e in entries:
@@ -211,7 +191,6 @@ def apply_audio_and_bugs(game_dir: str, backup_dir: str, dry_run: bool = False) 
                 if "100/6rem ObjectTemplate." in txt:
                     repls[e[0]] = txt.replace("100/6rem ObjectTemplate.", "100/6\r\nrem ObjectTemplate.").encode("latin1")
         if repls and not dry_run:
-            bk = os.path.join(backup_dir, "Mods", "DC_Final", "Archives", fn) if fn == "objects.rfa" else None
-            rfa_tool.patch_rfa(dcf_obj, repls, backup_path=bk)
+            rfa_tool.patch_rfa(dcf_obj, repls, backup_path=rfa_tool.backup_path_for(game_dir, backup_dir, dcf_obj))
         if repls:
-            print(f"  {tag} DC_Final/{fn}: fixed e_smokegrenade/Effects.con syntax typo")
+            print(f"  {tag} DC_Final/objects.rfa: fixed e_smokegrenade/Effects.con syntax typo")

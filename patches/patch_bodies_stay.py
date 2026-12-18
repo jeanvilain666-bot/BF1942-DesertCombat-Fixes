@@ -14,20 +14,15 @@ import shutil
 from . import rfa_tool
 
 
-def _find_ci(base_dir: str, *parts: str) -> str | None:
-    cur = base_dir
-    for part in parts:
-        if not os.path.isdir(cur):
-            return None
-        match = None
-        for item in os.listdir(cur):
-            if item.lower() == part.lower():
-                match = os.path.join(cur, item)
-                break
-        if match is None:
-            return None
-        cur = match
-    return cur
+def _read_soldier_ttl(rfa_path: str) -> float:
+    data, entries = rfa_tool.read_rfa(rfa_path)
+    for e in entries:
+        if e[0].lower().replace("\\", "/").endswith("soldiers/common/commonsoldierdata.inc"):
+            txt = rfa_tool.extract_entry(data, e).decode("latin1", errors="replace")
+            m = re.search(r"(?im)^\s*ObjectTemplate\.timeToLiveAfterDeath\s+([0-9.]+)", txt)
+            if m:
+                return float(m.group(1))
+    return 10.0
 
 
 def _patch_soldier_ttl(rfa_path: str, ttl_value: int, backup_path: str | None = None, dry_run: bool = False) -> bool:
@@ -64,29 +59,43 @@ def _patch_soldier_ttl(rfa_path: str, ttl_value: int, backup_path: str | None = 
 def apply_bodies_stay(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     tag = "[DRY-RUN]" if dry_run else "[OK]"
 
-    # 1. Vanilla bf1942 CommonSoldierData.inc
-    bf_obj = _find_ci(game_dir, "Mods", "bf1942", "Archives", "Objects.rfa")
+    bf_obj = rfa_tool.find_ci(game_dir, "Mods", "bf1942", "Archives", "Objects.rfa")
     if bf_obj:
         changed = _patch_soldier_ttl(
             bf_obj,
             20000,
-            backup_path=os.path.join(backup_dir, "Mods", "bf1942", "Archives", "Objects.rfa"),
+            backup_path=rfa_tool.backup_path_for(game_dir, backup_dir, bf_obj),
             dry_run=dry_run,
         )
         print(f"  {tag} bf1942/Objects.rfa CommonSoldierData.inc -> {'updated' if changed else 'already 20000s'}")
 
-    # 2. DesertCombat & DC_Final: patch live archive to 20000s, sync .bodies_stay, and keep .orig at 10s
     for mod, fn in [("DesertCombat", "OBJECTS.rfa"), ("DC_Final", "objects.rfa")]:
-        live = _find_ci(game_dir, "Mods", mod, "Archives", fn)
+        live = rfa_tool.find_ci(game_dir, "Mods", mod, "Archives", fn)
+        if not live:
+            continue
+        changed = _patch_soldier_ttl(
+            live,
+            20000,
+            backup_path=rfa_tool.backup_path_for(game_dir, backup_dir, live),
+            dry_run=dry_run,
+        )
+        print(f"  {tag} {mod}/{fn} CommonSoldierData.inc -> {'updated' if changed else 'already 20000s'}")
+
+
+def sync_toggle_archives(game_dir: str, dry_run: bool = False) -> None:
+    """Sync .bodies_stay (20000s) and .orig (10s) from each live archive once after all patches."""
+    tag = "[DRY-RUN]" if dry_run else "[OK]"
+    for mod, fn in [("DesertCombat", "OBJECTS.rfa"), ("DC_Final", "objects.rfa")]:
+        live = rfa_tool.find_ci(game_dir, "Mods", mod, "Archives", fn)
         if not live:
             continue
         stay = live + ".bodies_stay"
         orig = live + ".orig"
-        bk = os.path.join(backup_dir, "Mods", mod, "Archives", fn)
-
-        changed = _patch_soldier_ttl(live, 20000, backup_path=bk, dry_run=dry_run)
+        live_ttl = _read_soldier_ttl(live)
+        mode = "BodiesStay=20000s" if live_ttl > 10.0 else "BodiesStay=10s"
         if not dry_run:
             shutil.copy2(live, stay)
             shutil.copy2(live, orig)
+            _patch_soldier_ttl(stay, 20000)
             _patch_soldier_ttl(orig, 10)
-        print(f"  {tag} {mod}/{fn}: BodiesStay=20000s synced (.bodies_stay & .orig toggle pair updated, changed={changed})")
+        print(f"  {tag} {mod}/{fn}: synced .bodies_stay & .orig toggle pair (live {mode})")

@@ -19,7 +19,8 @@ import sys
 from patches.patch_ai_and_cover import apply_ai_and_cover
 from patches.patch_audio_and_bugs import apply_audio_and_bugs
 from patches.patch_bf1942_exe import patch_exe
-from patches.patch_bodies_stay import apply_bodies_stay
+from patches.patch_bodies_stay import apply_bodies_stay, sync_toggle_archives
+from patches.patch_sp_coop_maps import apply_sp_coop_maps
 from patches.patch_tracks_and_tanks import apply_tracks_and_tanks
 from patches.patch_vehicles_stay import apply_vehicles_stay
 
@@ -54,6 +55,7 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="Inspect and validate all patches without modifying any files")
     ap.add_argument("--skip-exe", action="store_true", help="Skip BF1942.exe binary hooks & LAA patch")
     ap.add_argument("--skip-ai", action="store_true", help="Skip core AI, DesertCombat AI, and tank wreck cover patches")
+    ap.add_argument("--skip-maps", action="store_true", help="Skip SP/Co-op conversion & AI pathfinding for MP-only maps")
     ap.add_argument("--skip-wrecks", action="store_true", help="Skip permanent vehicle wrecks & sinkInToLandAfterDeathSpeed fix")
     ap.add_argument("--skip-bodies", action="store_true", help="Skip permanent fallen soldiers (Bodies Stay) patch")
     ap.add_argument("--skip-tracks", action="store_true", help="Skip railroad track snag removal & tank torque boost")
@@ -77,31 +79,37 @@ def main() -> int:
     print("=" * 72)
 
     if not args.skip_exe:
-        print("\n[1/7] Patching BF1942.exe (LAA + Hooks 1-7)...")
+        print("\n[1/8] Patching BF1942.exe (LAA + Hooks 1-7)...")
         patch_exe(game_dir, backup_dir, dry_run=args.dry_run)
 
     if not args.skip_ai:
-        print("\n[2/7] Applying Core AI, DesertCombat AI, and Tank Wreck Cover...")
+        print("\n[2/8] Applying Core AI, DesertCombat AI, and Tank Wreck Cover...")
         apply_ai_and_cover(game_dir, backup_dir, dry_run=args.dry_run)
 
+    if not args.skip_maps:
+        print("\n[3/8] Adding All MP-Only Maps & Units to Singleplayer / Co-op (with AI Pathfinding)...")
+        apply_sp_coop_maps(game_dir, backup_dir, dry_run=args.dry_run)
+
     if not args.skip_tracks:
-        print("\n[3/7] Applying Railroad Track Collision Fix & Tank Torque Boost...")
+        print("\n[4/8] Applying Railroad Track Collision Fix & Tank Torque Boost...")
         apply_tracks_and_tanks(game_dir, backup_dir, dry_run=args.dry_run)
 
     if not args.skip_audio:
-        print("\n[4/7] Applying Flag Capture Audio Boost, 64-Channel Sound & Bug Fixes...")
+        print("\n[5/8] Applying Flag Capture Audio Boost, 64-Channel Sound & Bug Fixes...")
         apply_audio_and_bugs(game_dir, backup_dir, dry_run=args.dry_run)
 
     if not args.skip_wrecks:
-        print("\n[5/7] Applying Permanent Vehicle Wrecks & sinkInToLandAfterDeathSpeed Fix...")
+        print("\n[6/8] Applying Permanent Vehicle Wrecks & sinkInToLandAfterDeathSpeed Fix...")
         apply_vehicles_stay(game_dir, backup_dir, dry_run=args.dry_run)
 
     if not args.skip_bodies:
-        print("\n[6/7] Applying Bodies Stay & Syncing Launcher Toggle Archives...")
+        print("\n[7/8] Applying Bodies Stay (Permanent Fallen Soldiers)...")
         apply_bodies_stay(game_dir, backup_dir, dry_run=args.dry_run)
 
+    sync_toggle_archives(game_dir, dry_run=args.dry_run)
+
     if not args.no_launcher:
-        print("\n[7/7] Installing Portable Borderless Fullscreen Launcher...")
+        print("\n[8/8] Installing Portable Borderless Fullscreen Launcher...")
         install_launcher(repo_dir, game_dir, dry_run=args.dry_run)
 
     print("\n" + "=" * 72)

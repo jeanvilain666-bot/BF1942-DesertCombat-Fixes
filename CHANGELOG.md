@@ -2,6 +2,21 @@
 
 All notable bug fixes and enhancements included in **BF1942-DesertCombat-Fixes**.
 
+## [1.3.0] — All MP-Only Maps in SP/Co-op, Slow-Slide & Vanishing Hit Wrecks, Codebase Audit
+
+### Added
+- **All Multiplayer-Only Maps & Exclusive Units Added to Singleplayer / Co-op with AI & A* Pathfinding** ([patches/patch_sp_coop_maps.py](patches/patch_sp_coop_maps.py), [patches/patch_ai_and_cover.py](patches/patch_ai_and_cover.py), `--skip-maps` in [install.py](install.py)):
+  - Converted all MP-only maps across `bf1942` (4), `DesertCombat` (13), and `DC_Final` (26, including `DC_Twin_Rivers`, `DC_Al_Nas`, `DC_Coastal_Hammer`, `DC_DustBowl`, `DC_First_Light`, `DC_Sea_Rigs`, `DC_Urban_Siege`, etc.) to full **Singleplayer** (`SinglePlayerAllied.con`, `SinglePlayerAxis.con`, `SinglePlayer/*.con`) and **Co-op** (`Coop.con`, `GameTypes/Coop.con`) support.
+  - Added a pure-Python Refractor 2 binary pathfinding generator producing `Pathfinding/*Level{0,1,2}Map.raw` (`TiledBitMap`) and `Pathfinding/*.raw` / `*Info.raw` (`StrategicSearchMap`) for `Tank0`, `Infantry1`, `Car4` (and `Boat2` / `LandingCraft3` on naval maps), plus `AI.con`, `AIpathFinding.con`, and `AI/StrategicAreas.con` with MST + nearest-neighbor graphs, bridge chokepoints, and spawn groups.
+  - Added missing AI definitions (`Mirage`, `M6-Linebacker` AA missiles & passengers, `AK47_nogp30`, `Elco80`, `Type38`, `Sub7C`, `Gato`, `CDNRaft`, `SextonCannon`, `Hiryu`, `Hornet`, `nx_M-923`/`nx_M-923c`, `camel1`/`camel2`, `SA342` seats, `ShilkaTopMG`) and synced Conquest-exclusive vehicles into existing Singleplayer maps.
+
+### Changed
+- **Hit Vehicle Wrecks Move Slowly & Disappear Cleanly (Hook 7 + Hook 4)** ([patches/patch_bf1942_exe.py](patches/patch_bf1942_exe.py)):
+  - Tuned **Hook 7** (`0x5757c0`) for controlled slow sliding (`rLive = 0.08`, `30 ms` nudge rate-limit, `0.35 m/s` nudge, `1.25 m/s` push cap, `0.10 m/s` anti-snag lift) and marked hit wrecks via `[obj+0x107] = 1` with `remainingTTL` capped to `2.2s` on first hit.
+  - Updated **Hook 4** (`0x536671`) to keep hit wrecks unfrozen with heavy `0.88x` horizontal drag (`vy <= 0.40 m/s`, `vh <= 1.50 m/s`), evict from `G_WRECKS` and clear `OBJECT_FLAG_COLLISION (0x200)` at `TTL <= 0.25s`, and drive native mesh alpha fade (`TTL / 1.2`) over the final `1.2s` until `Armor::update` deletes the wreck at `0.0s`.
+- **Codebase Cleanup & Deduplication**:
+  - Consolidated shared RFA/path helpers (`find_ci`, `crlf`, `backup_path_for`) into [patches/rfa_tool.py](patches/rfa_tool.py), deduplicated `ControlInfo` AI blocks across [patches/patch_ai_and_cover.py](patches/patch_ai_and_cover.py) and [patches/patch_sp_coop_maps.py](patches/patch_sp_coop_maps.py), centralized toggle archive syncing in [patches/patch_bodies_stay.py](patches/patch_bodies_stay.py), and removed dead imports, unused arguments, and debug CLI boilerplate.
+
 ## [1.2.0] — Pushable Destroyed Tanks & Vehicle Wrecks
 
 ### Fixed

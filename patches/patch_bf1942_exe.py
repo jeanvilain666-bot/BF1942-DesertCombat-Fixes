@@ -1,12 +1,13 @@
 """
 BF1942.exe (v1.61b) x86 binary patcher.
 
-Applies six verified binary enhancements to a clean Battlefield 1942 v1.61b executable:
-  - Hooks 1-3: Tactical AI radio rally system (200m listen radius, up to 4 friendly bots rally to player)
-  - Hook 4:    Anti-shake vehicle wreck freeze + 20-tick grounded dead-soldier physics lock & collision pass-through + wreck registry
+Applies seven verified binary enhancements to a clean Battlefield 1942 v1.61b executable:
+  - Hooks 1-3: Tactical AI radio rally system (250m listen radius, up to 4 friendly bots rally to player)
+  - Hook 4:    Anti-shake vehicle wreck freeze + 20-tick grounded dead-soldier physics lock & collision pass-through + wreck registry + hit-wreck slow-slide drag & clean fade/despawn
   - Hook 5:    Neutralizes deprecated ObjectTemplate.sinkInToLandAfterDeathSpeed (0x54baf0 -> ret 4) so it
                never resets timeToLiveAfterDeath back to 10.0s / fade=1
   - Hook 6:    AI soldier wreck-vault detection (0x500359) & boosted arc jump (0x5016e4 -> 9.2 m/s up + 4.2 m/s fwd)
+  - Hook 7:    Live vehicles (mass >= 500 kg) gently push destroyed vehicle wrecks and trigger a 2.2s clean disappearance
   - PE LAA:    Sets IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020) for 4 GB virtual address space on 64-bit Windows
 """
 
@@ -78,7 +79,7 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     num_sec = struct.unpack_from("<H", buf, pe_off + 6)[0]
     opt_sz = struct.unpack_from("<H", buf, pe_off + 20)[0]
     sec_off = pe_off + 24 + opt_sz
-    for i in range(num_sec):
+    for _ in range(num_sec):
         name = buf[sec_off:sec_off+8].rstrip(b"\x00")
         if name == b".data":
             vsz = struct.unpack_from("<I", buf, sec_off + 8)[0]
@@ -93,7 +94,6 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     # 0xa92a00: float g_callPos[3] (12 bytes)
     # 0xa92a0c: uint32 g_callTeam
     # 0xa92a10: uint32 g_inReply
-    # 0xa92a14: uint32 g_callMsg
     # 0xa92a20: uint32 g_botRallyExpire[64] (256 bytes, ends 0xa92b20)
     # 0xa92b20: float  g_candDist[4] (16 bytes)
     # 0xa92b30: uint32 g_candBotId[4] (16 bytes)
@@ -172,11 +172,6 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
         def call(self, lbl: str):
             self.code.append(0xe8)
             self.fixups.append((len(self.code), lbl, "rel32"))
-            self.code.extend(b"\x00\x00\x00\x00")
-
-        def push_lbl(self, lbl: str):
-            self.code.append(0x68)
-            self.fixups.append((len(self.code), lbl, "abs32"))
             self.code.extend(b"\x00\x00\x00\x00")
 
         def jcc8(self, op: int, lbl: str):
@@ -505,14 +500,14 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     a.emit(b"\xc2\x18\x00")                      # ret 0x18 (matching 0x71f1e0!)
 
     # ---------------------------------------------------------
-    # Hook 2: BBMoveTo::getUrgency at 0x754ad2 (18 bytes overwritten? No, 5-byte jmp!)
-    # Original at 0x754ad2:
+    # Hook 2: BBMoveTo::getUrgency at 0x754abe (18 bytes -> 5-byte jmp + 13 nops)
+    # Original at 0x754abe:
     #   8b 06           mov eax, [esi]
     #   8b ce           mov ecx, esi
     #   d8 4c 24 18     fmul dword ptr [esp+0x18]
     #   d9 5c 24 18     fstp dword ptr [esp+0x18]
     #   ff 90 cc 000000 call [eax+0xcc]
-    # Total = 18 bytes! We replace 0x754ad2 with jmp hook_bbmoveto + 13 nops.
+    # Total = 18 bytes! We replace 0x754abe with jmp hook_bbmoveto + 13 nops.
     # ---------------------------------------------------------
     a.label("hook_bbmoveto")
     a.emit(b"\xd8\x4c\x24\x18")                  # fmul dword ptr [esp+0x18]
@@ -540,7 +535,7 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
 
     # ---------------------------------------------------------
     # Hook 3a: BBPGotoWaypointInfantery
-    # 3a-1 at 0x754ec2 (18 bytes: 8b16 8bce ff523c 8a4804 84c9 0f84 6a060000)
+    # 3a-1 at 0x754ed5 (18 bytes: 8b16 8bce ff523c 8a4804 84c9 0f84 6a060000)
     # ---------------------------------------------------------
     a.label("hook_inf_skip_order")
     a.call("fn_check_rally")
@@ -681,28 +676,31 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     assert buf[new_hdr_off:new_hdr_off+40] == b"\x00" * 40, "Section header slot not empty!"
     buf[new_hdr_off:new_hdr_off+40] = sec_hdr
 
-    # Read-only float constants in .patch + 0x00..0x53 (21 floats = 0x54 bytes)
-    C_3_0          = PATCH_VA + 0x00
-    C_4_0          = PATCH_VA + 0x04
-    C_12_0         = PATCH_VA + 0x08
-    C_1_0          = PATCH_VA + 0x0c
-    C_0_25         = PATCH_VA + 0x10
-    C_NEG_1_25     = PATCH_VA + 0x14
-    C_VAULT_VY     = PATCH_VA + 0x18
-    C_VAULT_FWD    = PATCH_VA + 0x1c
-    C_WRECK_RAD_SQ = PATCH_VA + 0x20
-    C_WRECK_DY_MAX = PATCH_VA + 0x24
-    C_DOT_MIN      = PATCH_VA + 0x28
-    C_THROTTLE_MIN = PATCH_VA + 0x2c
-    C_500_0        = PATCH_VA + 0x30
-    C_0_15         = PATCH_VA + 0x34
-    C_0_0          = PATCH_VA + 0x38
-    C_PUSH_MAX_V   = PATCH_VA + 0x3c
-    C_PUSH_DV      = PATCH_VA + 0x40
-    C_0_0625       = PATCH_VA + 0x44
-    C_0_85         = PATCH_VA + 0x48
-    C_1_25         = PATCH_VA + 0x4c
-    C_5_0          = PATCH_VA + 0x50
+    # Read-only float constants in .patch + 0x00..0x5f (24 deduplicated floats = 0x60 bytes)
+    C_0_0      = PATCH_VA + 0x00
+    C_0_0625   = PATCH_VA + 0x04
+    C_0_08     = PATCH_VA + 0x08
+    C_0_1      = PATCH_VA + 0x0c
+    C_0_15     = PATCH_VA + 0x10
+    C_0_25     = PATCH_VA + 0x14
+    C_0_35     = PATCH_VA + 0x18
+    C_0_40     = PATCH_VA + 0x1c
+    C_0_8333   = PATCH_VA + 0x20
+    C_0_88     = PATCH_VA + 0x24
+    C_1_0      = PATCH_VA + 0x28
+    C_1_2      = PATCH_VA + 0x2c
+    C_1_25     = PATCH_VA + 0x30
+    C_1_5      = PATCH_VA + 0x34
+    C_2_2      = PATCH_VA + 0x38
+    C_2_25     = PATCH_VA + 0x3c
+    C_3_0      = PATCH_VA + 0x40
+    C_4_0      = PATCH_VA + 0x44
+    C_4_2      = PATCH_VA + 0x48
+    C_9_2      = PATCH_VA + 0x4c
+    C_12_0     = PATCH_VA + 0x50
+    C_25_0     = PATCH_VA + 0x54
+    C_500_0    = PATCH_VA + 0x58
+    C_NEG_1_25 = PATCH_VA + 0x5c
 
     # Runtime state table in .patch + 0x1000..0x1fff (VA 0xa97000..0xa97fff, zero-initialized)
     PATCH_DATA_VA  = PATCH_VA + 0x1000
@@ -713,19 +711,15 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     G_VAULT_FZ     = PATCH_DATA_VA + 0x608  # float forward Z
     G_JUMP_CD      = PATCH_DATA_VA + 0x610  # 64 slots * 8B = 0x200 {soldierPtr, lastJumpTick}
     G_JUMP_CD_END  = G_JUMP_CD + 64 * 8
-    G_VAULT_COUNT  = PATCH_DATA_VA + 0x810  # uint32 total triggered AI wreck vaults (diagnostic)
-    G_PUSH_COUNT   = PATCH_DATA_VA + 0x814  # uint32 total wreck bulldozer nudges applied (diagnostic)
-    G_TMP_NOW      = PATCH_DATA_VA + 0x818  # scratch uint32 GetTickCount() inside ws_vehicle
-    G_TMP_PUSHTICK = PATCH_DATA_VA + 0x81c  # scratch uint32 lastPushTick inside ws_vehicle
 
     p = Asm(PATCH_VA)
     p.emit(struct.pack(
-        "<21f",
-        3.0, 4.0, 12.0, 1.0, 0.25, -1.25,
-        9.2, 4.2, 25.0, 3.0, 0.35, 0.1,
-        500.0, 0.15, 0.0, 3.5, 0.85, 0.0625,
-        0.85, 1.25, 5.0,
-    ))  # 84 bytes = 0x54 bytes -> code aligned to +0x54
+        "<24f",
+        0.0, 0.0625, 0.08, 0.1, 0.15, 0.25,
+        0.35, 0.40, 1.0 / 1.2, 0.88, 1.0, 1.2,
+        1.25, 1.5, 2.2, 2.25, 3.0, 4.0,
+        4.2, 9.2, 12.0, 25.0, 500.0, -1.25,
+    ))  # 96 bytes = 0x60 bytes -> code aligned to +0x60
 
     # ---------------------------------------------------------
     # Hook 4 at 0x536671 (Armor::update):
@@ -827,10 +821,38 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     p.jmp("ws_done")
 
     # --- DEAD VEHICLE PATH ---
+    # [esi+0x107] == 1 marks a wreck that was hit by a live vehicle (Hook 7).
+    # When [esi+0x107] != 0 and remainingTTL <= 0.25s, evict from G_WRECKS and clear collision (0x200)
+    # without re-registering or re-freezing, then continue through ws_pushed to fade cleanly to 0.0s.
     p.label("ws_vehicle")
+    p.emit(b"\x80\xbe\x07\x01\x00\x00\x00")                  # cmp byte ptr [esi+0x107], 0
+    p.jcc8(0x74, "ws_veh_register")                          # jz ws_veh_register
+    p.emit(b"\xd9\x86\x14\x01\x00\x00")                      # fld dword ptr [esi+0x114] (remainingTTL)
+    p.emit(b"\xd8\x1d" + struct.pack("<I", C_0_25))          # fcomp [C_0_25]
+    p.emit(b"\xdf\xe0\xf6\xc4\x41")                          # > 0.25 -> ZF=1
+    p.jcc8(0x74, "ws_veh_register")                          # jz ws_veh_register
+
+    p.emit(b"\xb8" + struct.pack("<I", G_WRECKS))            # mov eax, G_WRECKS
+    p.label("ws_vanish_slot_loop")
+    p.emit(b"\x39\x30")                                      # cmp [eax], esi
+    p.jcc8(0x75, "ws_vanish_slot_next")
+    p.emit(b"\xc7\x00\x00\x00\x00\x00")                      # mov dword ptr [eax], 0
+    p.emit(b"\xc7\x40\x14\x00\x00\x00\x00")                  # mov dword ptr [eax+0x14], 0
+    p.jmp8("ws_vanish_nocoll")
+    p.label("ws_vanish_slot_next")
+    p.emit(b"\x83\xc0\x18")                                  # add eax, 24
+    p.emit(b"\x3d" + struct.pack("<I", G_WRECKS_END))        # cmp eax, G_WRECKS_END
+    p.jcc8(0x72, "ws_vanish_slot_loop")
+
+    p.label("ws_vanish_nocoll")
+    p.emit(b"\xf7\x46\x04\x00\x02\x00\x00")                  # test dword ptr [esi+4], 0x200
+    p.jcc(0x84, "ws_veh_check_phys")                         # jz ws_veh_check_phys
+    p.emit(b"\x8b\x06\x68\x00\x02\x00\x00\x6a\x00\x8b\xce\xff\x50\x28")  # Object::setFlags(0, 0x200)
+    p.jmp("ws_veh_check_phys")
+
     # Register/refresh active destroyed vehicle world position in G_WRECKS[0..63]
-    # so AI soldiers know to vault/jump over it and Hook 7 can unfreeze/push it.
-    p.emit(b"\xc7\x05" + struct.pack("<I", G_TMP_PUSHTICK) + b"\x00\x00\x00\x00")
+    # so AI soldiers know to vault/jump over it and Hook 7 can rate-limit nudges.
+    p.label("ws_veh_register")
     p.emit(b"\x50\x51\x52")                                  # push eax; push ecx; push edx
     p.emit(b"\x8b\x16\x8b\xce\xff\x52\x3c")                  # mov edx, [esi]; mov ecx, esi; call [edx+0x3c] (getAbsXform)
     p.emit(b"\x85\xc0")                                      # test eax, eax
@@ -838,7 +860,6 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     p.emit(b"\x53\x57")                                      # push ebx; push edi
     p.emit(b"\x8b\xf8")                                      # mov edi, eax (Matrix4*)
     p.emit(b"\xff\x15" + struct.pack("<I", GET_TICK_COUNT_IAT))  # eax = GetTickCount()
-    p.emit(b"\xa3" + struct.pack("<I", G_TMP_NOW))           # mov [G_TMP_NOW], eax
     p.emit(b"\x33\xc9")                                      # xor ecx, ecx (best fallback slot)
     p.emit(b"\xbb" + struct.pack("<I", G_WRECKS))            # mov ebx, G_WRECKS
 
@@ -869,62 +890,60 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     p.emit(b"\x8b\x57\x34\x89\x53\x08")                      # y = [edi+0x34] -> [ebx+0x08]
     p.emit(b"\x8b\x57\x38\x89\x53\x0c")                      # z = [edi+0x38] -> [ebx+0x0c]
     p.emit(b"\x89\x43\x10")                                  # lastTick = eax -> [ebx+0x10]
-    p.emit(b"\x8b\x53\x14")                                  # mov edx, [ebx+0x14] (lastPushTick)
-    p.emit(b"\x89\x15" + struct.pack("<I", G_TMP_PUSHTICK))  # mov [G_TMP_PUSHTICK], edx
 
     p.label("ws_veh_reg_pop5")
     p.emit(b"\x5f\x5b")                                      # pop edi; pop ebx
     p.label("ws_veh_reg_pop3")
     p.emit(b"\x5a\x59\x58")                                  # pop edx; pop ecx; pop eax
 
+    p.label("ws_veh_check_phys")
     p.emit(b"\x8b\x4e\x60")                                  # mov ecx, [esi+0x60] (MobilePhysics*)
     p.emit(b"\x85\xc9")                                      # test ecx, ecx
     p.jcc(0x84, "ws_done")                                   # jz ws_done
     p.emit(b"\x81\x39" + struct.pack("<I", 0x8f7218))        # cmp dword ptr [ecx], 0x8f7218
     p.jcc(0x85, "ws_done")                                   # jne ws_done
+
+    # Check hit-wreck state [esi+0x107] BEFORE frozen early-out so hit wrecks always glide slowly & fade
+    p.emit(b"\x80\xbe\x07\x01\x00\x00\x00")                  # cmp byte ptr [esi+0x107], 0
+    p.jcc(0x85, "ws_pushed")                                 # jnz ws_pushed
     p.emit(b"\x80\xb9\x90\x00\x00\x00\x00")                  # cmp byte ptr [ecx+0x90], 0 (already frozen?)
     p.jcc(0x85, "ws_done")                                   # jne ws_done
+    p.jmp("ws_normal_elapsed")
 
-    # If wreck was recently pushed by a live vehicle (G_TMP_PUSHTICK != 0),
-    # apply heavy steel-on-ground scraping drag, clamp upward pop & max speed,
-    # keep unfrozen for 1500ms while pushed, then re-freeze once v^2 <= 1.0 (or 4500ms failsafe).
-    p.emit(b"\xa1" + struct.pack("<I", G_TMP_PUSHTICK))      # mov eax, [G_TMP_PUSHTICK]
-    p.emit(b"\x85\xc0")                                      # test eax, eax
-    p.jcc(0x84, "ws_normal_elapsed")                         # jz ws_normal_elapsed
-    # Heavy scraping drag: vx *= 0.85f, vz *= 0.85f
-    p.emit(b"\xd9\x41\x10\xd8\x0d" + struct.pack("<I", C_0_85) + b"\xd9\x59\x10")
-    p.emit(b"\xd9\x41\x18\xd8\x0d" + struct.pack("<I", C_0_85) + b"\xd9\x59\x18")
-    # Clamp upward vertical pop: if vy > 1.25f -> vy = 1.25f
-    p.emit(b"\xd9\x41\x14\xd8\x1d" + struct.pack("<I", C_1_25) + b"\xdf\xe0\xf6\xc4\x41")
-    p.jcc8(0x75, "ws_vy_ok")
-    p.emit(b"\xa1" + struct.pack("<I", C_1_25) + b"\x89\x41\x14")
-    p.label("ws_vy_ok")
-    # Clamp horizontal speed <= 5.0 m/s (if vx^2 + vz^2 > 25.0f -> rescale by 5.0 / vh)
-    p.emit(b"\xd9\x41\x10\xd8\xc8")                          # fld [ecx+0x10]; fmul st(0), st(0)
-    p.emit(b"\xd9\x41\x18\xd8\xc8\xde\xc1")                  # fld [ecx+0x18]; fmul st(0), st(0); faddp
-    p.emit(b"\xd8\x15" + struct.pack("<I", C_WRECK_RAD_SQ))  # fcom dword ptr [C_WRECK_RAD_SQ] (25.0f)
-    p.emit(b"\xdf\xe0\xf6\xc4\x41")                          # fnstsw ax; test ah, 0x41 (> 25.0f -> ZF=1)
-    p.jcc8(0x75, "ws_vh_pop1")
-    p.emit(b"\xd9\xfa\xd8\x3d" + struct.pack("<I", C_5_0))   # fsqrt; fdivr dword ptr [C_5_0] (5.0 / vh)
-    p.emit(b"\xd9\x41\x10\xd8\xc9\xd9\x59\x10")              # [ecx+0x10] *= scale
-    p.emit(b"\xd9\x41\x18\xd8\xc9\xd9\x59\x18")              # [ecx+0x18] *= scale
-    p.label("ws_vh_pop1")
+    # Hit wreck path: keep unfrozen, apply heavy 0.88x drag, clamp vy <= 0.40 & vh <= 1.50 m/s,
+    # and run native alpha fade when remainingTTL < 1.2s.
+    p.label("ws_pushed")
+    p.emit(b"\x80\xb9\x90\x00\x00\x00\x00")                  # cmp byte ptr [ecx+0x90], 0
+    p.jcc8(0x74, "ws_pushed_unfrozen")
+    p.emit(b"\x51\x8b\x01\x6a\x00\xff\x90\xb8\x00\x00\x00\x59")  # push ecx; setFrozen(0); pop ecx
+    p.label("ws_pushed_unfrozen")
+    p.emit(b"\xd9\x41\x10\xd8\x0d" + struct.pack("<I", C_0_88) + b"\xd9\x59\x10")  # vx *= 0.88
+    p.emit(b"\xd9\x41\x18\xd8\x0d" + struct.pack("<I", C_0_88) + b"\xd9\x59\x18")  # vz *= 0.88
+    p.emit(b"\xd9\x41\x14\xd8\x1d" + struct.pack("<I", C_0_40) + b"\xdf\xe0\xf6\xc4\x41")  # vy > 0.40 -> ZF=1
+    p.jcc8(0x75, "ws_p_vy_ok")
+    p.emit(b"\xa1" + struct.pack("<I", C_0_40) + b"\x89\x41\x14")  # vy = 0.40
+    p.label("ws_p_vy_ok")
+    p.emit(b"\xd9\x41\x10\xd8\xc8")                          # fld vx; fmul st(0), st(0)
+    p.emit(b"\xd9\x41\x18\xd8\xc8\xde\xc1")                  # fld vz; fmul st(0), st(0); faddp
+    p.emit(b"\xd8\x15" + struct.pack("<I", C_2_25))          # fcom [C_2_25] (1.5^2)
+    p.emit(b"\xdf\xe0\xf6\xc4\x41")                          # > 2.25 -> ZF=1
+    p.jcc8(0x75, "ws_p_vh_pop1")
+    p.emit(b"\xd9\xfa\xd8\x3d" + struct.pack("<I", C_1_5))   # fsqrt; fdivr [C_1_5] (1.5 / vh)
+    p.emit(b"\xd9\x41\x10\xd8\xc9\xd9\x59\x10")              # vx *= scale
+    p.emit(b"\xd9\x41\x18\xd8\xc9\xd9\x59\x18")              # vz *= scale
+    p.label("ws_p_vh_pop1")
     p.emit(b"\xdd\xd8")                                      # fstp st(0)
-    p.emit(b"\xa1" + struct.pack("<I", G_TMP_PUSHTICK))      # mov eax, [G_TMP_PUSHTICK]
-    p.emit(b"\x8b\x15" + struct.pack("<I", G_TMP_NOW))       # mov edx, [G_TMP_NOW]
-    p.emit(b"\x2b\xd0")                                      # sub edx, eax (pushAge = now - lastPushTick)
-    p.emit(b"\x81\xfa\xdc\x05\x00\x00")                      # cmp edx, 1500
-    p.jcc(0x82, "ws_done")                                   # jb ws_done (< 1.5s -> keep live & pushable)
-    p.emit(b"\x81\xfa\x94\x11\x00\x00")                      # cmp edx, 4500
-    p.jcc(0x83, "ws_freeze")                                 # jae ws_freeze (>= 4.5s -> force re-freeze)
-    # 1.5s..4.5s coast-down: re-freeze as soon as v^2 <= 1.0f
-    p.emit(b"\xd9\x41\x10\xd8\xc8")                          # fld [ecx+0x10]; fmul st(0), st(0)
-    p.emit(b"\xd9\x41\x14\xd8\xc8\xde\xc1")                  # fld [ecx+0x14]; fmul st(0), st(0); faddp
-    p.emit(b"\xd9\x41\x18\xd8\xc8\xde\xc1")                  # fld [ecx+0x18]; fmul st(0), st(0); faddp
-    p.emit(b"\xd8\x1d" + struct.pack("<I", C_1_0))           # fcomp dword ptr [C_1_0] (pops v2)
-    p.emit(b"\xdf\xe0\xf6\xc4\x41")                          # fnstsw ax; test ah, 0x41 (> 1.0f -> ZF=1)
-    p.jcc(0x84, "ws_done")                                   # je ws_done (still coasting > 1 m/s)
-    p.jmp("ws_freeze")
+
+    # If remainingTTL ([esi+0x114]) < 1.2s: alpha = ttl * (1/1.2) -> [esp+0x10] after pop edx; pop ecx -> jmp 0x5366aa
+    p.emit(b"\xd9\x86\x14\x01\x00\x00")                      # fld dword ptr [esi+0x114]
+    p.emit(b"\xd8\x1d" + struct.pack("<I", C_1_2))           # fcomp [C_1_2]
+    p.emit(b"\xdf\xe0\xf6\xc4\x01")                          # < 1.2 -> C0=1 -> ZF=0
+    p.jcc(0x84, "ws_done")                                   # jz ws_done
+    p.emit(b"\xd9\x86\x14\x01\x00\x00")                      # fld dword ptr [esi+0x114]
+    p.emit(b"\xd8\x0d" + struct.pack("<I", C_0_8333))        # fmul [C_0_8333]
+    p.emit(b"\x5a\x59")                                      # pop edx; pop ecx
+    p.emit(b"\xd9\x5c\x24\x10")                              # fstp dword ptr [esp+0x10]
+    p.jmp_abs(0x5366aa)                                      # run native alpha fade in Armor::update
 
     # elapsed = [ebx+0x158] - [esi+0x114]
     p.label("ws_normal_elapsed")
@@ -997,7 +1016,7 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     p.emit(b"\xf6\xc2\x40")                                  # test dl, 0x40 (isOnGround?)
     p.jcc(0x84, "jdet_ret_orig")
     p.emit(b"\xd9\x44\x24\x30")                              # fld dword ptr [esp+0x30] (c_PIThrottle)
-    p.emit(b"\xd8\x1d" + struct.pack("<I", C_THROTTLE_MIN))  # fcomp [C_THROTTLE_MIN] (0.1f)
+    p.emit(b"\xd8\x1d" + struct.pack("<I", C_0_1))           # fcomp [C_0_1] (0.1f)
     p.emit(b"\xdf\xe0\xf6\xc4\x41")                          # fnstsw ax; test ah, 0x41 (<= 0.1f?)
     p.jcc(0x85, "jdet_ret_orig")
 
@@ -1028,19 +1047,19 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     p.jcc(0x87, "jdet_w_next")
     # |wreck.y - soldier.y| <= 3.0f  (fcomp sets ZF=1 after test ah,0x41 ONLY when st(0) > 3.0)
     p.emit(b"\xd9\x43\x08\xd8\x67\x34\xd9\xe1")              # fld [ebx+8]; fsub [edi+0x34]; fabs
-    p.emit(b"\xd8\x1d" + struct.pack("<I", C_WRECK_DY_MAX))  # fcomp [C_WRECK_DY_MAX]
+    p.emit(b"\xd8\x1d" + struct.pack("<I", C_3_0))           # fcomp [C_3_0]
     p.emit(b"\xdf\xe0\xf6\xc4\x41")
     p.jcc(0x84, "jdet_w_next")
     # dx^2 + dz^2 <= 25.0f (5.0 m radius from wreck center; ZF=1 when > 25.0)
     p.emit(b"\xd9\x43\x04\xd8\x67\x30\xd8\xc8")              # fld [ebx+4]; fsub [edi+0x30]; fmul st(0), st(0)
     p.emit(b"\xd9\x43\x0c\xd8\x67\x38\xd8\xc8\xde\xc1")      # fld [ebx+0xc]; fsub [edi+0x38]; fmul st(0), st(0); faddp
-    p.emit(b"\xd8\x1d" + struct.pack("<I", C_WRECK_RAD_SQ))  # fcomp [C_WRECK_RAD_SQ]
+    p.emit(b"\xd8\x1d" + struct.pack("<I", C_25_0))          # fcomp [C_25_0]
     p.emit(b"\xdf\xe0\xf6\xc4\x41")
     p.jcc(0x84, "jdet_w_next")
     # Facing check: dx*fx + dz*fz > 0.35f (fx=[edi+0x20], fz=[edi+0x28])
     p.emit(b"\xd9\x43\x04\xd8\x67\x30\xd8\x4f\x20")          # fld [ebx+4]; fsub [edi+0x30]; fmul [edi+0x20]
     p.emit(b"\xd9\x43\x0c\xd8\x67\x38\xd8\x4f\x28\xde\xc1")  # fld [ebx+0xc]; fsub [edi+0x38]; fmul [edi+0x28]; faddp
-    p.emit(b"\xd8\x1d" + struct.pack("<I", C_DOT_MIN))       # fcomp [C_DOT_MIN]
+    p.emit(b"\xd8\x1d" + struct.pack("<I", C_0_35))          # fcomp [C_0_35]
     p.emit(b"\xdf\xe0\xf6\xc4\x41")
     p.jcc(0x85, "jdet_w_next")
     p.jmp8("jdet_cd_check")
@@ -1088,7 +1107,6 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     p.emit(b"\xc7\x05" + struct.pack("<I", G_VAULT_ACTIVE) + b"\x01\x00\x00\x00")
     p.emit(b"\x8b\x47\x20\xa3" + struct.pack("<I", G_VAULT_FX))
     p.emit(b"\x8b\x47\x28\xa3" + struct.pack("<I", G_VAULT_FZ))
-    p.emit(b"\xff\x05" + struct.pack("<I", G_VAULT_COUNT))   # inc dword ptr [G_VAULT_COUNT]
 
     p.label("jdet_pop_ret")
     p.emit(b"\x5b\x5f\x5e\x59\x5a")                          # pop ebx; pop edi; pop esi; pop ecx; pop edx
@@ -1104,12 +1122,12 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     p.emit(b"\x83\x3d" + struct.pack("<I", G_VAULT_ACTIVE) + b"\x00")
     p.jcc8(0x74, "jboost_normal")
     p.emit(b"\xc7\x05" + struct.pack("<I", G_VAULT_ACTIVE) + b"\x00\x00\x00\x00")
-    p.emit(b"\xd8\x0d" + struct.pack("<I", C_VAULT_VY))      # fmul [C_VAULT_VY] (9.2f)
+    p.emit(b"\xd8\x0d" + struct.pack("<I", C_9_2))           # fmul [C_9_2] (9.2f)
     p.emit(b"\xd9\x05" + struct.pack("<I", G_VAULT_FX))      # fld [G_VAULT_FX]
-    p.emit(b"\xd8\x0d" + struct.pack("<I", C_VAULT_FWD))     # fmul [C_VAULT_FWD] (4.2f)
+    p.emit(b"\xd8\x0d" + struct.pack("<I", C_4_2))           # fmul [C_4_2] (4.2f)
     p.emit(b"\xd9\xe0\xd9\x5c\x24\x18")                      # fchs; fstp [esp+0x18] (negated for fchs at 0x5016f4)
     p.emit(b"\xd9\x05" + struct.pack("<I", G_VAULT_FZ))      # fld [G_VAULT_FZ]
-    p.emit(b"\xd8\x0d" + struct.pack("<I", C_VAULT_FWD))     # fmul [C_VAULT_FWD] (4.2f)
+    p.emit(b"\xd8\x0d" + struct.pack("<I", C_4_2))           # fmul [C_4_2] (4.2f)
     p.emit(b"\xd9\xe0\xd9\x5c\x24\x20")                      # fchs; fstp [esp+0x20] (negated for fchs at 0x501704)
     p.jmp_abs(0x5016f0)
 
@@ -1176,15 +1194,15 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     p.emit(b"\xdf\xe0\xf6\xc4\x01")                          # fnstsw ax; test ah, 0x01 (< 500.0 -> C0=1)
     p.jcc(0x85, "wp_pop_orig")
 
-    # Rebalance mesh-contact impulse ratios (0.15 live resistance / 0.0 wreck native spike disabled)
+    # Rebalance mesh-contact impulse ratios (0.08 live resistance / 0.0 wreck native spike disabled)
     p.emit(b"\x3b\x74\x24\x54")                              # cmp esi, [esp+0x54] (mpLive == mpA?)
     p.jcc8(0x75, "wp_ratio_swapped")
-    p.emit(b"\xa1" + struct.pack("<I", C_0_15) + b"\x89\x84\x24\x8c\x00\x00\x00")
+    p.emit(b"\xa1" + struct.pack("<I", C_0_08) + b"\x89\x84\x24\x8c\x00\x00\x00")
     p.emit(b"\xa1" + struct.pack("<I", C_0_0) + b"\x89\x44\x24\x38")
     p.jmp8("wp_unfreeze")
     p.label("wp_ratio_swapped")
     p.emit(b"\xa1" + struct.pack("<I", C_0_0) + b"\x89\x84\x24\x8c\x00\x00\x00")
-    p.emit(b"\xa1" + struct.pack("<I", C_0_15) + b"\x89\x44\x24\x38")
+    p.emit(b"\xa1" + struct.pack("<I", C_0_08) + b"\x89\x44\x24\x38")
 
     # Unfreeze & wake wreck (edi=mpWreck, ebx=objWreck)
     p.label("wp_unfreeze")
@@ -1199,10 +1217,17 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     p.jcc8(0x75, "wp_find_slot")
     p.emit(b"\x83\xa1\xb8\x00\x00\x00\xfe")                  # and dword ptr [ecx+0xb8], ~1
 
-    # Lookup objWreck (ebx) in G_WRECKS & rate-limit push nudges (25 ms)
+    # Mark objWreck (ebx) hit in [ebx+0x107], cap remainingTTL <= 2.2s on first hit,
+    # and use G_WRECKS[0..63] to rate-limit nudges (30 ms) without failing if unregistered.
     p.label("wp_find_slot")
-    p.emit(b"\xff\x15" + struct.pack("<I", GET_TICK_COUNT_IAT))
-    p.emit(b"\x8b\xe8")                                      # ebp = now (objLive no longer needed)
+    p.emit(b"\xc6\x83\x07\x01\x00\x00\x01")                  # mov byte ptr [ebx+0x107], 1
+    p.emit(b"\xd9\x83\x14\x01\x00\x00")                      # fld dword ptr [ebx+0x114] (remainingTTL)
+    p.emit(b"\xd8\x1d" + struct.pack("<I", C_2_2))           # fcomp [C_2_2] (2.2f)
+    p.emit(b"\xdf\xe0\xf6\xc4\x41")                          # > 2.2f -> ZF=1
+    p.jcc8(0x75, "wp_ttl_ok")
+    p.emit(b"\xa1" + struct.pack("<I", C_2_2) + b"\x89\x83\x14\x01\x00\x00")  # remainingTTL = 2.2f
+    p.label("wp_ttl_ok")
+    p.emit(b"\xff\x15" + struct.pack("<I", GET_TICK_COUNT_IAT))  # eax = now (keep ebp = objLive!)
     p.emit(b"\xb9" + struct.pack("<I", G_WRECKS))            # ecx = G_WRECKS
     p.label("wp_slot_loop")
     p.emit(b"\x39\x19")                                      # cmp [ecx], ebx
@@ -1210,21 +1235,29 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     p.emit(b"\x83\xc1\x18")                                  # add ecx, 24
     p.emit(b"\x81\xf9" + struct.pack("<I", G_WRECKS_END))
     p.jcc8(0x72, "wp_slot_loop")
-    p.jmp("wp_pop_orig")
+    p.jmp8("wp_do_nudge")
 
     p.label("wp_slot_hit")
     p.emit(b"\x8b\x51\x14")                                  # edx = [ecx+0x14] (oldTick)
-    p.emit(b"\x89\x69\x14")                                  # [ecx+0x14] = now (refresh lastPushTick)
+    p.emit(b"\x89\x41\x14")                                  # [ecx+0x14] = now (refresh lastPushTick)
     p.emit(b"\x85\xd2")                                      # test edx, edx
     p.jcc8(0x74, "wp_do_nudge")
-    p.emit(b"\x8b\xc5\x2b\xc2\x83\xf8\x19")                  # eax = now - oldTick; cmp eax, 25
-    p.jcc(0x82, "wp_pop_orig")                               # jb wp_pop_orig (< 25ms)
+    p.emit(b"\x2b\xc2\x83\xf8\x1e")                          # sub eax, edx; cmp eax, 30
+    p.jcc(0x82, "wp_pop_orig")                               # jb wp_pop_orig (< 30ms)
 
-    # Apply bounded horizontal bulldozer nudge: stack +8 bytes ([esp]=ux, [esp+4]=uz)
+    # Apply bounded horizontal slow-slide nudge using world X/Z from getAbsXform(): stack +8 bytes ([esp]=ux, [esp+4]=uz)
     p.label("wp_do_nudge")
+    p.emit(b"\x8b\x45\x00\x8b\xcd\xff\x50\x3c")              # objLive->getAbsXform()
+    p.emit(b"\x85\xc0")
+    p.jcc(0x84, "wp_pop_orig")
+    p.emit(b"\x50")                                          # push liveXform*
+    p.emit(b"\x8b\x03\x8b\xcb\xff\x50\x3c")                  # objWreck->getAbsXform()
+    p.emit(b"\x59")                                          # pop ecx (liveXform*)
+    p.emit(b"\x85\xc0")
+    p.jcc(0x84, "wp_pop_orig")
     p.emit(b"\x83\xec\x08")                                  # sub esp, 8
-    p.emit(b"\xd9\x47\x70\xd8\x66\x70")                      # fld [edi+0x70]; fsub [esi+0x70] -> st0=dx
-    p.emit(b"\xd9\x47\x78\xd8\x66\x78")                      # fld [edi+0x78]; fsub [esi+0x78] -> st0=dz, st1=dx
+    p.emit(b"\xd9\x40\x30\xd8\x61\x30")                      # fld [eax+0x30]; fsub [ecx+0x30] -> st0=dx
+    p.emit(b"\xd9\x40\x38\xd8\x61\x38")                      # fld [eax+0x38]; fsub [ecx+0x38] -> st0=dz, st1=dx
     p.emit(b"\xd9\xc1\xd8\xc8")                              # fld st(1); fmul st(0), st(0) -> dx^2, dz, dx
     p.emit(b"\xd9\xc1\xd8\xc8\xde\xc1")                      # fld st(1); fmul st(0), st(0); faddp -> distSq, dz, dx
     p.emit(b"\xd8\x15" + struct.pack("<I", C_0_0625))        # fcom dword ptr [C_0_0625]
@@ -1247,22 +1280,20 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     p.emit(b"\xdf\xe0\xf6\xc4\x41")                          # > 500.0f -> ZF=1
     p.jcc8(0x75, "wp_nudge_done")
 
-    # Speed cap check: vW_along < 3.5 m/s
+    # Speed cap check: vW_along < 1.25 m/s (slow, heavy slide)
     p.label("wp_check_cap")
     p.emit(b"\xd9\x47\x10\xd8\x0c\x24")                      # fld [edi+0x10]; fmul [esp]
     p.emit(b"\xd9\x47\x18\xd8\x4c\x24\x04\xde\xc1")          # fld [edi+0x18]; fmul [esp+4]; faddp
-    p.emit(b"\xd8\x1d" + struct.pack("<I", C_PUSH_MAX_V))    # fcomp [C_PUSH_MAX_V]
-    p.emit(b"\xdf\xe0\xf6\xc4\x01")                          # < 3.5f -> C0=1 -> ZF=0
+    p.emit(b"\xd8\x1d" + struct.pack("<I", C_1_25))          # fcomp [C_1_25]
+    p.emit(b"\xdf\xe0\xf6\xc4\x01")                          # < 1.25f -> C0=1 -> ZF=0
     p.jcc8(0x74, "wp_nudge_done")
 
-    # Add horizontal push velocity & tiny anti-snag lift
-    p.emit(b"\xd9\x04\x24\xd8\x0d" + struct.pack("<I", C_PUSH_DV) + b"\xd8\x47\x10\xd9\x5f\x10")  # [edi+0x10] += ux * 0.65
-    p.emit(b"\xd9\x44\x24\x04\xd8\x0d" + struct.pack("<I", C_PUSH_DV) + b"\xd8\x47\x18\xd9\x5f\x18")  # [edi+0x18] += uz * 0.65
-    p.emit(b"\xd9\x47\x14\xd8\x1d" + struct.pack("<I", C_0_25) + b"\xdf\xe0\xf6\xc4\x01")  # [edi+0x14] < 0.25?
-    p.jcc8(0x74, "wp_inc_cnt")
-    p.emit(b"\xa1" + struct.pack("<I", C_0_25) + b"\x89\x47\x14")  # mov [edi+0x14], 0.25f
-    p.label("wp_inc_cnt")
-    p.emit(b"\xff\x05" + struct.pack("<I", G_PUSH_COUNT))    # inc dword ptr [G_PUSH_COUNT]
+    # Add slow horizontal push velocity (0.35 m/s) & minimal anti-snag lift (0.10 m/s)
+    p.emit(b"\xd9\x04\x24\xd8\x0d" + struct.pack("<I", C_0_35) + b"\xd8\x47\x10\xd9\x5f\x10")
+    p.emit(b"\xd9\x44\x24\x04\xd8\x0d" + struct.pack("<I", C_0_35) + b"\xd8\x47\x18\xd9\x5f\x18")
+    p.emit(b"\xd9\x47\x14\xd8\x1d" + struct.pack("<I", C_0_1) + b"\xdf\xe0\xf6\xc4\x01")  # [edi+0x14] < 0.1?
+    p.jcc8(0x74, "wp_nudge_done")
+    p.emit(b"\xa1" + struct.pack("<I", C_0_1) + b"\x89\x47\x14")
     p.jmp8("wp_nudge_done")
 
     p.label("wp_nudge_pop3")
@@ -1304,11 +1335,6 @@ def patch_exe(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     # Hook 7 at 0x5757c0 (7 bytes -> 0x5757c7 / 0x5757da): Live vehicles push destroyed tank wrecks
     expect_bytes(0x5757c0, "837c24605a7513")
     patch_bytes(0x5757c0, make_jmp(0x5757c0, p.labels["hook_wreck_push"], 7))
-
-    # Enable IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020) so BF1942.exe gets 4 GB virtual address space on 64-bit Windows
-    chars = struct.unpack_from("<H", buf, pe_off + 22)[0]
-    struct.pack_into("<H", buf, pe_off + 22, chars | 0x0020)
-
 
     if dry_run:
         print(f"[DRY-RUN] Verified BF1942.exe patch bytes ({len(buf):,} bytes output) — not written.")

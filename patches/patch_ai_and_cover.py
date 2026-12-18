@@ -22,28 +22,7 @@ import re
 
 from . import rfa_tool
 
-
-def _crlf(s: str) -> bytes:
-    return s.replace("\r\n", "\n").replace("\n", "\r\n").encode("latin1")
-
-
-def _find_ci(base_dir: str, *parts: str) -> str | None:
-    cur = base_dir
-    for part in parts:
-        if not os.path.isdir(cur):
-            return None
-        match = None
-        for item in os.listdir(cur):
-            if item.lower() == part.lower():
-                match = os.path.join(cur, item)
-                break
-        if match is None:
-            return None
-        cur = match
-    return cur
-
-
-NEW_RADIO_CON = _crlf("""\
+NEW_RADIO_CON = rfa_tool.crlf("""\
 aiRadio.subscribeToMessage RMArmorSpotted\t20\t1.5
 aiRadio.subscribeToMessage RMInfantrySpotted\t20\t1.5
 aiRadio.subscribeToMessage RMUnitSpotted\t20\t1.5
@@ -93,7 +72,7 @@ aiRadio.subscribeToMessage RMControlPoint7\t25\t1.5
 aiRadio.subscribeToMessage RMControlPointAuto\t25\t1.5
 """)
 
-DC_SA7 = _crlf("""\
+DC_SA7 = rfa_tool.crlf("""\
 rem *** Add SA-7 ***
 weaponTemplate.create SA-7ai
 weaponTemplate.burst 0
@@ -111,7 +90,7 @@ weaponTemplate.setStrength Air         9.0
 weaponTemplate.setSoundSphereRadius 180.0
 """)
 
-DC_SKORPION = _crlf("""\
+DC_SKORPION = rfa_tool.crlf("""\
 rem *** Add Skorpion ***
 weaponTemplate.create SkorpionAI
 weaponTemplate.burst 1
@@ -129,7 +108,7 @@ weaponTemplate.setStrength Air         0.0
 weaponTemplate.setSoundSphereRadius 100.0
 """)
 
-DC_APMINE = _crlf("""\
+DC_APMINE = rfa_tool.crlf("""\
 rem *** Add APLandmine ***
 weaponTemplate.create APLandmineAI
 weaponTemplate.burst 0
@@ -147,7 +126,7 @@ weaponTemplate.setStrength Submarine   0.0
 weaponTemplate.setStrength Air         0.0
 """)
 
-DC_SMOKE = _crlf("""\
+DC_SMOKE = rfa_tool.crlf("""\
 rem *** Add SmokeGrenade ***
 weaponTemplate.create SmokeGrenadeAI
 weaponTemplate.burst 0
@@ -165,7 +144,7 @@ weaponTemplate.setStrength Submarine   0.0
 weaponTemplate.setStrength Air         0.0
 """)
 
-DCF_SA7 = _crlf("""\
+DCF_SA7 = rfa_tool.crlf("""\
 rem *** Add SA-7 ***
 weaponTemplate.create SA-7ai
 weaponTemplate.burst 0
@@ -183,7 +162,7 @@ weaponTemplate.setStrength Air         9.0
 weaponTemplate.setSoundSphereRadius 180.0
 """)
 
-DCF_SKORPION = _crlf("""\
+DCF_SKORPION = rfa_tool.crlf("""\
 rem *** Add Skorpion ***
 weaponTemplate.create SkorpionAI
 weaponTemplate.burst 1
@@ -201,7 +180,7 @@ weaponTemplate.setStrength Air         0.0
 weaponTemplate.setSoundSphereRadius 100.0
 """)
 
-DCF_BINO = _crlf("""\
+DCF_BINO = rfa_tool.crlf("""\
 rem *** Binoculars ***
 weaponTemplate.create BinocularsAI
 weaponTemplate.burst 0
@@ -217,6 +196,260 @@ weaponTemplate.setStrength NavalArmour 0.0
 weaponTemplate.setStrength Submarine   0.0
 weaponTemplate.setStrength Air         0.0
 """)
+
+DC_MIRAGE_AI_OBJECTS = rfa_tool.crlf("""\
+aiTemplatePlugIn.create Unit MirageUnit
+aiTemplatePlugIn.equipmentType 1
+aiTemplatePlugIn.setStrategicStrength 0 3
+aiTemplatePlugIn.setStrategicStrength 1 3
+aiTemplatePlugIn.create Cover MirageCover
+aiTemplatePlugIn.coverValue 2.0
+aiTemplatePlugIn.create Physical MiragePhysical
+aiTemplatePlugIn.setStrType Air
+aiTemplatePlugIn.create ControlInfo3d MirageCtrl
+aiTemplatePlugIn.driveTurnControl     PIYaw
+aiTemplatePlugIn.driveThrottleControl PIThrottle
+aiTemplatePlugIn.aimHorizontalControl PIYaw
+aiTemplatePlugIn.aimVerticalControl   PIPitch
+aiTemplatePlugIn.driveRollControl     PIRoll
+aiTemplatePlugIn.drivePitchControl    PIPitch
+aiTemplatePlugIn.aimRollControl       PIRoll
+aiTemplatePlugIn.aimThrottleControl   PIThrottle
+aiTemplatePlugIn.throttleSensitivity -3.0
+aiTemplatePlugIn.pitchSensitivity    -1.0
+aiTemplatePlugIn.rollSensitivity     -1.3
+aiTemplatePlugIn.yawSensitivity       0.3
+aiTemplatePlugIn.throttleLookAhead    1.0
+aiTemplatePlugIn.pitchLookAhead       1.2
+aiTemplatePlugIn.rollLookAhead        1.5
+aiTemplatePlugIn.yawLookAhead         0.3
+aiTemplatePlugIn.throttleScale        1.0
+aiTemplatePlugIn.pitchScale           0.0420
+aiTemplatePlugIn.rollScale            0.0680
+aiTemplatePlugIn.yawScale             0.0275
+aiTemplatePlugIn.maxRollAngle         0.9000
+aiTemplatePlugIn.maxClimbAngle        0.3050
+aiTemplatePlugIn.create Mobile MirageMobile
+aiTemplatePlugIn.vehicleNumber 1
+aiTemplatePlugIn.maxSpeed 60.0
+aiTemplatePlugIn.turnRadius 25.0
+aiTemplatePlugIn.create Armament MirageArms
+aiTemplatePlugIn.setIsAntiAircraft 1
+
+aiTemplate.create Mirage
+aiTemplate.addType ITUnit
+aiTemplate.addType ITMobile
+aiTemplate.addType ITAir
+aiTemplate.degeneration 5
+aiTemplate.allowedTimeDiff 0.5
+aiTemplate.basicTemp 15
+aiTemplate.commonKnowledge 0
+aiTemplate.addPlugIn MirageUnit
+aiTemplate.addPlugIn MirageCover
+aiTemplate.addPlugIn MiragePhysical
+aiTemplate.addPlugIn MirageCtrl
+aiTemplate.addPlugIn MirageMobile
+aiTemplate.addPlugIn MirageArms
+""")
+
+DC_MIRAGE_AI_WEAPONS = rfa_tool.crlf("""\
+weaponTemplate.create MirageMachineGun
+weaponTemplate.burst 1
+weaponTemplate.indirect 0
+weaponTemplate.minRange 1.0
+weaponTemplate.maxRange 800.0
+weaponTemplate.weaponActivate PINone
+weaponTemplate.weaponFire PIFire
+weaponTemplate.setStrength Infantry    7.0
+weaponTemplate.setStrength LightArmour 4.0
+weaponTemplate.setStrength HeavyArmour 0.0
+weaponTemplate.setStrength NavalArmour 0.0
+weaponTemplate.setStrength Submarine   0.0
+weaponTemplate.setStrength Air         9.0
+
+weaponTemplate.create MirageMissiles
+weaponTemplate.burst 0
+weaponTemplate.indirect 0
+weaponTemplate.minRange 20.0
+weaponTemplate.maxRange 1000.0
+weaponTemplate.weaponActivate PINone
+weaponTemplate.weaponFire PIAltFire
+weaponTemplate.setStrength Infantry    5.0
+weaponTemplate.setStrength LightArmour 7.0
+weaponTemplate.setStrength HeavyArmour 7.0
+weaponTemplate.setStrength NavalArmour 4.0
+weaponTemplate.setStrength Submarine   0.0
+weaponTemplate.setStrength Air         9.0
+""")
+
+DCF_M6_AI_WEAPONS = rfa_tool.crlf("""\
+weaponTemplate.create M2A3_SA_Launcher
+weaponTemplate.burst 0
+weaponTemplate.indirect 0
+weaponTemplate.minRange 15.0
+weaponTemplate.maxRange 450.0
+weaponTemplate.exitVelocity 300
+weaponTemplate.useAimerOnly 1
+weaponTemplate.weaponActivate PINone
+weaponTemplate.weaponFire PIAltFire
+weaponTemplate.setStrength Infantry    0.0
+weaponTemplate.setStrength LightArmour 1.0
+weaponTemplate.setStrength HeavyArmour 0.0
+weaponTemplate.setStrength NavalArmour 0.0
+weaponTemplate.setStrength Submarine   0.0
+weaponTemplate.setStrength Air         10.0
+weaponTemplate.setSoundSphereRadius 180.0
+""")
+
+DCF_AK47_NOGP30_AI = rfa_tool.crlf("""\
+weaponTemplate.create AK47_nogp30AI
+weaponTemplate.burst 1
+weaponTemplate.indirect 0
+weaponTemplate.minRange 0.0
+weaponTemplate.maxRange 175.0
+weaponTemplate.weaponActivate PIMenuSelect3
+weaponTemplate.weaponFire PIFire
+weaponTemplate.setStrength Infantry    5.0
+weaponTemplate.setStrength LightArmour 1.0
+weaponTemplate.setStrength HeavyArmour 0.0
+weaponTemplate.setStrength NavalArmour 0.0
+weaponTemplate.setStrength Submarine   0.0
+weaponTemplate.setStrength Air         2.0
+weaponTemplate.setSoundSphereRadius 120.0
+""")
+
+
+CTRL_INFO_LINES = """\
+aiTemplatePlugIn.driveTurnControl           PIYaw
+aiTemplatePlugIn.driveThrottleControl       PIThrottle
+aiTemplatePlugIn.aimHorizontalControl       PIMouseLookX
+aiTemplatePlugIn.aimVerticalControl         PIMouseLookY
+aiTemplatePlugIn.lookHorizontalControl      PIMouseLookX
+aiTemplatePlugIn.lookVerticalControl        PIMouseLookY
+aiTemplatePlugIn.throttleSensitivity       -1.0
+aiTemplatePlugIn.pitchSensitivity           0.21817
+aiTemplatePlugIn.rollSensitivity           -0.21817
+aiTemplatePlugIn.yawSensitivity            -2.5
+aiTemplatePlugIn.lookVerticalSensitivity    0.21817
+aiTemplatePlugIn.lookHorizontalSensitivity -0.21817
+aiTemplatePlugIn.throttleLookAhead          1.0
+aiTemplatePlugIn.pitchLookAhead             1.0
+aiTemplatePlugIn.rollLookAhead              1.0
+aiTemplatePlugIn.yawLookAhead               1.0
+aiTemplatePlugIn.lookVerticalLookAhead      1.0
+aiTemplatePlugIn.lookHorizontalLookAhead    1.0
+aiTemplatePlugIn.throttleScale              1.0
+aiTemplatePlugIn.pitchScale                 5.0
+aiTemplatePlugIn.rollScale                  5.0
+aiTemplatePlugIn.yawScale                   0.0020
+aiTemplatePlugIn.lookVerticalScale          1.0
+aiTemplatePlugIn.lookHorizontalScale        1.0\
+"""
+
+
+def _make_naval_ai(tpl: str, max_speed: float = 14.5, equip: int = 7, gunner: str | None = None) -> bytes:
+    gun_blk = ""
+    if gunner:
+        gun_blk = f"""
+aiTemplatePlugIn.create Armament {gunner}Arms
+aiTemplatePlugIn.setIsAntiAircraft 1
+aiTemplatePlugIn.create Unit {gunner}Unit
+aiTemplatePlugIn.equipmentType 4
+aiTemplatePlugIn.setStrategicStrength 0 1
+aiTemplatePlugIn.setStrategicStrength 1 1
+aiTemplatePlugIn.setSelectKey PIMenuSelect2
+aiTemplatePlugIn.setHasExposedSoldier 1
+aiTemplatePlugIn.create ControlInfo {gunner}Ctrl
+{CTRL_INFO_LINES}
+aiTemplatePlugIn.setCameraRelativeMinRotationDeg -360/-60/0
+aiTemplatePlugIn.setCameraRelativeMaxRotationDeg 360/45/0
+
+aiTemplate.create {gunner}
+aiTemplate.addType ITUnit
+aiTemplate.addType ITNaval
+aiTemplate.degeneration 15
+aiTemplate.allowedTimeDiff 2
+aiTemplate.basicTemp 5
+aiTemplate.commonKnowledge 0
+aiTemplate.secondary 1
+aiTemplate.addPlugIn {gunner}Arms
+aiTemplate.addPlugIn {gunner}Unit
+aiTemplate.addPlugIn {gunner}Ctrl
+"""
+    return rfa_tool.crlf(f"""\
+aiTemplatePlugIn.create Unit {tpl}Unit
+aiTemplatePlugIn.equipmentType {equip}
+aiTemplatePlugIn.setStrategicStrength 0 1
+aiTemplatePlugIn.setStrategicStrength 1 0
+
+aiTemplatePlugIn.create Mobile {tpl}Mobile
+aiTemplatePlugIn.vehicleNumber 3
+aiTemplatePlugIn.maxSpeed {max_speed}
+aiTemplatePlugIn.turnRadius 35.0
+aiTemplatePlugIn.coverSearchRadius 50.0
+aiTemplatePlugIn.lodHeight -1.5
+
+aiTemplatePlugIn.create Physical {tpl}Physical
+aiTemplatePlugIn.setStrType HeavyArmour
+
+aiTemplatePlugIn.create ControlInfo {tpl}Ctrl
+{CTRL_INFO_LINES}
+
+aiTemplate.create {tpl}
+aiTemplate.addType ITMobile
+aiTemplate.addType ITNaval
+aiTemplate.addType ITUnit
+aiTemplate.degeneration 20
+aiTemplate.allowedTimeDiff 2
+aiTemplate.basicTemp 10
+aiTemplate.commonKnowledge 0
+aiTemplate.addPlugIn {tpl}Unit
+aiTemplate.addPlugIn {tpl}Physical
+aiTemplate.addPlugIn {tpl}Ctrl
+aiTemplate.addPlugIn {tpl}Mobile
+{gun_blk}""")
+
+
+def _make_seat_ai_block(tpl: str, select_key: str, it_type: str = "ITAir", armed: bool = False) -> str:
+    arms_decl = f"aiTemplatePlugIn.create Armament {tpl}Arms\naiTemplatePlugIn.setIsAntiAircraft 1\n" if armed else ""
+    arms_add = f"aiTemplate.addPlugIn {tpl}Arms\n" if armed else ""
+    equip = 4 if armed else 8
+    return (
+        f"\n{arms_decl}"
+        f"aiTemplatePlugIn.create Unit {tpl}Unit\n"
+        f"aiTemplatePlugIn.equipmentType {equip}\n"
+        f"aiTemplatePlugIn.setStrategicStrength 0 1\n"
+        f"aiTemplatePlugIn.setStrategicStrength 1 0\n"
+        f"aiTemplatePlugIn.setSelectKey {select_key}\n"
+        f"aiTemplatePlugIn.setHasExposedSoldier 1\n"
+        f"aiTemplatePlugIn.create ControlInfo {tpl}Ctrl\n"
+        f"{CTRL_INFO_LINES}\n"
+        f"aiTemplatePlugIn.setCameraRelativeMinRotationDeg -80/-80/0\n"
+        f"aiTemplatePlugIn.setCameraRelativeMaxRotationDeg 80/80/0\n"
+        f"aiTemplate.create {tpl}\n"
+        f"aiTemplate.addType ITUnit\n"
+        f"aiTemplate.addType ITBiological\n"
+        f"aiTemplate.addType {it_type}\n"
+        f"aiTemplate.degeneration 10\n"
+        f"aiTemplate.allowedTimeDiff 0.5\n"
+        f"aiTemplate.basicTemp 10\n"
+        f"aiTemplate.commonKnowledge 0\n"
+        f"aiTemplate.secondary 1\n"
+        f"{arms_add}"
+        f"aiTemplate.addPlugIn {tpl}Unit\n"
+        f"aiTemplate.addPlugIn {tpl}Ctrl\n"
+    ).replace("\n", "\r\n")
+
+
+def _inject_pco_ai_template(txt: str, pco_name: str, ai_name: str) -> str:
+    if re.search(rf"(?im)^\s*ObjectTemplate\.aiTemplate\s+{re.escape(ai_name)}\b", txt):
+        return txt
+    return re.sub(
+        rf"(?im)^(\s*ObjectTemplate\.create\s+PlayerControlObject\s+{re.escape(pco_name)}\b.*)$",
+        rf"\1\r\nObjectTemplate.aiTemplate {ai_name}",
+        txt,
+        count=1,
+    )
 
 
 def _patch_vehicle_ai_cover(txt: str) -> tuple[str, bool]:
@@ -259,11 +492,32 @@ def _patch_vehicle_ai_cover(txt: str) -> tuple[str, bool]:
     return "".join(new_lines), changed
 
 
+def _dedupe_ai_con_lines(txt: str) -> str:
+    """Remove duplicate AI.con settings lines created by earlier patch runs."""
+    seen = set()
+    prefixes = (
+        "aisettings.setviewdistance ",
+        "aisettings.setinformationgriddimension ",
+        "aibotmanager.setlodlevelticks ",
+        "aibotmanager.setsensingquotient ",
+    )
+    out = []
+    for line in txt.splitlines():
+        low = line.strip().lower()
+        key = next((p for p in prefixes if low.startswith(p)), None)
+        if key:
+            if key in seen:
+                continue
+            seen.add(key)
+        out.append(line)
+    return "\r\n".join(out) + ("\r\n" if txt.endswith(("\r\n", "\n")) else "")
+
+
 def apply_ai_and_cover(game_dir: str, backup_dir: str, dry_run: bool = False) -> None:
     tag = "[DRY-RUN]" if dry_run else "[OK]"
 
     # 1. Core bf1942 Game.rfa
-    game_rfa = _find_ci(game_dir, "Mods", "bf1942", "Archives", "bf1942", "Game.rfa")
+    game_rfa = rfa_tool.find_ci(game_dir, "Mods", "bf1942", "Archives", "bf1942", "Game.rfa")
     if game_rfa:
         data, entries = rfa_tool.read_rfa(game_rfa)
         by_low = {e[0].lower(): e for e in entries}
@@ -361,14 +615,15 @@ def apply_ai_and_cover(game_dir: str, backup_dir: str, dry_run: bool = False) ->
             rfa_tool.patch_rfa(
                 game_rfa,
                 repls,
-                backup_path=os.path.join(backup_dir, "Mods", "bf1942", "Archives", "bf1942", "Game.rfa"),
+                backup_path=rfa_tool.backup_path_for(game_dir, backup_dir, game_rfa),
             )
         print(f"  {tag} bf1942/Game.rfa: {len(repls)} AI config files updated")
 
-    # 2. Soldier AI + Land Vehicle ITCover in bf1942/Objects.rfa
-    bf_obj = _find_ci(game_dir, "Mods", "bf1942", "Archives", "Objects.rfa")
+    # 2. Soldier AI, Naval AI & Land Vehicle ITCover in bf1942/Objects.rfa
+    bf_obj = rfa_tool.find_ci(game_dir, "Mods", "bf1942", "Archives", "Objects.rfa")
     if bf_obj:
         data, entries = rfa_tool.read_rfa(bf_obj)
+        by_low = {e[0].lower().replace("\\", "/"): e for e in entries}
         repls = {}
         for e in entries:
             nl = e[0].lower().replace("\\", "/")
@@ -386,16 +641,49 @@ def apply_ai_and_cover(game_dir: str, backup_dir: str, dry_run: bool = False) ->
                 new_txt, ch = _patch_vehicle_ai_cover(txt)
                 if ch:
                     repls[e[0]] = new_txt.encode("latin1")
-        if repls and not dry_run:
-            rfa_tool.patch_rfa(bf_obj, repls, backup_path=os.path.join(backup_dir, "Mods", "bf1942", "Archives", "Objects.rfa"))
-        print(f"  {tag} bf1942/Objects.rfa: {len(repls)} soldier/vehicle AI cover files updated")
+            elif nl in (
+                "objects/vehicles/sea/elco80/objects.con",
+                "objects/vehicles/sea/type38/objects.con",
+                "objects/vehicles/sea/sub7c/objects.con",
+                "objects/vehicles/sea/gato/objects.con",
+            ):
+                pco_map = {
+                    "objects/vehicles/sea/elco80/objects.con": ("Elco80", "Elco80AI"),
+                    "objects/vehicles/sea/type38/objects.con": ("Type38", "Type38AI"),
+                    "objects/vehicles/sea/sub7c/objects.con": ("Sub7C", "Sub7CAI"),
+                    "objects/vehicles/sea/gato/objects.con": ("Gato", "GatoAI"),
+                }
+                pco_n, ai_n = pco_map[nl]
+                txt = rfa_tool.extract_entry(data, e).decode("latin1", errors="replace")
+                new_txt = _inject_pco_ai_template(txt, pco_n, ai_n)
+                if new_txt != txt:
+                    repls[e[0]] = rfa_tool.crlf(new_txt)
 
-    # 3. DesertCombat OBJECTS.rfa (+ toggle copies)
-    for fn in ["OBJECTS.rfa", "OBJECTS.rfa.bodies_stay", "OBJECTS.rfa.orig"]:
-        p = _find_ci(game_dir, "Mods", "DesertCombat", "Archives", fn)
-        if not p:
-            continue
-        data, entries = rfa_tool.read_rfa(p)
+        naval_ai_entries = [
+            ("Objects/Vehicles/Sea/Elco80/AI/Objects.con", _make_naval_ai("Elco80AI", 18.0, 7, "Elco80MG")),
+            ("Objects/Vehicles/Sea/Type38/AI/Objects.con", _make_naval_ai("Type38AI", 18.0, 7, "Type38MG")),
+            ("Objects/Vehicles/Sea/Sub7C/AI/Objects.con", _make_naval_ai("Sub7CAI", 10.0, 7)),
+            ("Objects/Vehicles/Sea/Gato/AI/Objects.con", _make_naval_ai("GatoAI", 10.0, 7)),
+            (
+                "Objects/Vehicles/Sea/Elco80Raft/AI/Objects.con",
+                _make_naval_ai("PTRaftAI", 10.0, 7)
+                + rfa_tool.crlf(_make_seat_ai_block("DingyPassenger5", "PIMenuSelect2", it_type="ITNaval")),
+            ),
+            ("Objects/Vehicles/Sea/Type38Raft/AI/Objects.con", _make_naval_ai("Type38RaftAI", 10.0, 7)),
+        ]
+        for key, content in naval_ai_entries:
+            cur_e = by_low.get(key.lower())
+            if cur_e is None or rfa_tool.extract_entry(data, cur_e) != content:
+                repls[cur_e[0] if cur_e else key] = content
+
+        if repls and not dry_run:
+            rfa_tool.patch_rfa(bf_obj, repls, backup_path=rfa_tool.backup_path_for(game_dir, backup_dir, bf_obj))
+        print(f"  {tag} bf1942/Objects.rfa: {len(repls)} soldier/vehicle/naval AI files updated")
+
+    # 3. DesertCombat OBJECTS.rfa
+    dc_obj = rfa_tool.find_ci(game_dir, "Mods", "DesertCombat", "Archives", "OBJECTS.rfa")
+    if dc_obj:
+        data, entries = rfa_tool.read_rfa(dc_obj)
         by_low = {e[0].lower().replace("\\", "/"): e for e in entries}
         repls = {}
 
@@ -404,10 +692,59 @@ def apply_ai_and_cover(game_dir: str, backup_dir: str, dry_run: bool = False) ->
             ("OBJECTS/handweapons/Skorpion/AI/Weapons.con", DC_SKORPION),
             ("OBJECTS/handweapons/APLandmine/Ai/Weapons.con", DC_APMINE),
             ("OBJECTS/handweapons/SmokeGrenade/Ai/Weapons.con", DC_SMOKE),
+            ("OBJECTS/vehicles/air/Mirage/AI/Objects.con", DC_MIRAGE_AI_OBJECTS),
+            ("OBJECTS/vehicles/air/Mirage/AI/Weapons.con", DC_MIRAGE_AI_WEAPONS),
         ]:
             cur_e = by_low.get(key.lower())
             if cur_e is None or rfa_tool.extract_entry(data, cur_e) != content:
                 repls[cur_e[0] if cur_e else key] = content
+
+        for key, old_s, new_s in [
+            ("objects/vehicles/air/f-14a/weapons.con", "ObjectTemplate.aiTemplate F14AMachineGun", "ObjectTemplate.aiTemplate F14AGun"),
+            ("objects/vehicles/air/f-14b/weapons.con", "ObjectTemplate.aiTemplate F14BMachineGun", "ObjectTemplate.aiTemplate F14BGun"),
+            ("objects/vehicles/air/mi24d/weapons.con", "ObjectTemplate.aiTemplate Mi25DS5", "ObjectTemplate.aiTemplate Mi24DS5"),
+        ]:
+            cur_e = by_low.get(key)
+            if cur_e:
+                txt = rfa_tool.extract_entry(data, cur_e).decode("latin1", errors="replace")
+                if old_s in txt:
+                    repls[cur_e[0]] = rfa_tool.crlf(txt.replace(old_s, new_s))
+
+        for key in (
+            "objects/vehicles/air/uh-60l/objects.con",
+            "objects/vehicles/air/uh-60q/objects.con",
+            "objects/vehicles/air/h-6/objects.con",
+        ):
+            cur_e = by_low.get(key)
+            if cur_e:
+                txt = rfa_tool.extract_entry(data, cur_e).decode("latin1", errors="replace")
+                new_txt = re.sub(r"(?im)^\s*rem\s+(ObjectTemplate\.aiTemplate\s+\S+)", r"\1", txt)
+                if new_txt != txt:
+                    repls[cur_e[0]] = rfa_tool.crlf(new_txt)
+
+        gato_e = by_low.get("objects/vehicles/sea/gato/objects.con")
+        if gato_e:
+            txt = rfa_tool.extract_entry(data, gato_e).decode("latin1", errors="replace")
+            new_txt = _inject_pco_ai_template(txt, "Gato", "GatoAI")
+            if new_txt != txt:
+                repls[gato_e[0]] = rfa_tool.crlf(new_txt)
+
+        sa_e = by_low.get("objects/vehicles/air/sa-342/ai/objects.con")
+        if sa_e:
+            txt = rfa_tool.extract_entry(data, sa_e).decode("latin1", errors="replace")
+            new_txt = txt
+            for tpl, key_sel in [("SA342CoPilot", "PIMenuSelect2"), ("SA342_Passenger3", "PIMenuSelect3"), ("SA342_Passenger4", "PIMenuSelect4")]:
+                if f"aitemplate.create {tpl.lower()}" not in new_txt.lower():
+                    new_txt += _make_seat_ai_block(tpl, key_sel, it_type="ITAir", armed=False)
+            if new_txt != txt:
+                repls[sa_e[0]] = rfa_tool.crlf(new_txt)
+
+        shilka_e = by_low.get("objects/vehicles/land/shilka/ai/objects.con")
+        if shilka_e:
+            txt = rfa_tool.extract_entry(data, shilka_e).decode("latin1", errors="replace")
+            if "aitemplate.create shilkatopmg" not in txt.lower():
+                new_txt = txt + _make_seat_ai_block("ShilkaTopMG", "PIMenuSelect2", it_type="ITGround", armed=True)
+                repls[shilka_e[0]] = rfa_tool.crlf(new_txt)
 
         for key, old_r, new_r in [
             ("objects/handweapons/m9_beretta/ai/weapons.con", "maxRange 25.0", "maxRange 55.0"),
@@ -419,7 +756,7 @@ def apply_ai_and_cover(game_dir: str, backup_dir: str, dry_run: bool = False) ->
             if cur_e:
                 txt = rfa_tool.extract_entry(data, cur_e).decode("latin1", errors="replace")
                 if old_r in txt:
-                    repls[cur_e[0]] = _crlf(txt.replace(old_r, new_r))
+                    repls[cur_e[0]] = rfa_tool.crlf(txt.replace(old_r, new_r))
 
         bk_e = by_low.get("objects/items/basekit/ai/objects.con")
         if bk_e:
@@ -455,7 +792,7 @@ def apply_ai_and_cover(game_dir: str, backup_dir: str, dry_run: bool = False) ->
                 1,
             )
             if basekit != orig_bk:
-                repls[bk_e[0]] = _crlf(basekit)
+                repls[bk_e[0]] = rfa_tool.crlf(basekit)
 
         for e in entries:
             nl = e[0].lower().replace("\\", "/")
@@ -466,16 +803,13 @@ def apply_ai_and_cover(game_dir: str, backup_dir: str, dry_run: bool = False) ->
                     repls[e[0]] = new_txt.encode("latin1")
 
         if repls and not dry_run:
-            bk = os.path.join(backup_dir, "Mods", "DesertCombat", "Archives", fn) if fn == "OBJECTS.rfa" else None
-            rfa_tool.patch_rfa(p, repls, backup_path=bk)
-        print(f"  {tag} DesertCombat/{fn}: {len(repls)} AI/cover files updated")
+            rfa_tool.patch_rfa(dc_obj, repls, backup_path=rfa_tool.backup_path_for(game_dir, backup_dir, dc_obj))
+        print(f"  {tag} DesertCombat/OBJECTS.rfa: {len(repls)} AI/cover files updated")
 
-    # 4. DC_Final objects.rfa (+ toggle copies)
-    for fn in ["objects.rfa", "objects.rfa.bodies_stay", "objects.rfa.orig"]:
-        p = _find_ci(game_dir, "Mods", "DC_Final", "Archives", fn)
-        if not p:
-            continue
-        data, entries = rfa_tool.read_rfa(p)
+    # 4. DC_Final objects.rfa
+    dcf_obj = rfa_tool.find_ci(game_dir, "Mods", "DC_Final", "Archives", "objects.rfa")
+    if dcf_obj:
+        data, entries = rfa_tool.read_rfa(dcf_obj)
         by_low = {e[0].lower().replace("\\", "/"): e for e in entries}
         repls = {}
 
@@ -483,10 +817,40 @@ def apply_ai_and_cover(game_dir: str, backup_dir: str, dry_run: bool = False) ->
             ("objects/handweapons/SA-7/AI/Weapons.con", DCF_SA7),
             ("objects/handweapons/Skorpion/AI/Weapons.con", DCF_SKORPION),
             ("objects/handweapons/Binoculars/AI/Weapons.con", DCF_BINO),
+            ("objects/handweapons/AK47_nogp30/AI/Weapons.con", DCF_AK47_NOGP30_AI),
+            ("objects/vehicles/air/Mirage/AI/Objects.con", DC_MIRAGE_AI_OBJECTS),
+            ("objects/vehicles/air/Mirage/AI/Weapons.con", DC_MIRAGE_AI_WEAPONS),
+            ("objects/vehicles/land/M6Linebacker/AI/Weapons.con", DCF_M6_AI_WEAPONS),
         ]:
             cur_e = by_low.get(key.lower())
             if cur_e is None or rfa_tool.extract_entry(data, cur_e) != content:
                 repls[cur_e[0] if cur_e else key] = content
+
+        for key, reps in [
+            ("objects/vehicles/air/f-14a/weapons.con", [("ObjectTemplate.aiTemplate F14AMachineGun", "ObjectTemplate.aiTemplate F14AGun")]),
+            ("objects/vehicles/air/f-14b/weapons.con", [("ObjectTemplate.aiTemplate F14BMachineGun", "ObjectTemplate.aiTemplate F14BGun")]),
+            ("objects/vehicles/air/mi24d/weapons.con", [("ObjectTemplate.aiTemplate Mi25DS5", "ObjectTemplate.aiTemplate Mi24DS5")]),
+            (
+                "objects/vehicles/land/m6linebacker/objects.con",
+                [
+                    ("ObjectTemplate.aiTemplate M6-Linebacker_Passenger1", "ObjectTemplate.aiTemplate M2A3_Passenger1"),
+                    ("ObjectTemplate.aiTemplate M6-Linebacker_Passenger2", "ObjectTemplate.aiTemplate M2A3_Passenger2"),
+                ],
+            ),
+            ("objects/vehicles/land/ural_recoilless/objects.con", [("ObjectTemplate.aiTemplate Ural5323recoilless", "ObjectTemplate.aiTemplate Ural_recoilless")]),
+            ("objects/vehicles/land/ural_zpu/objects.con", [("ObjectTemplate.aiTemplate Ural5323ZPU", "ObjectTemplate.aiTemplate Ural_ZPU")]),
+            ("objects/vehicles/land/howitzer_155/objects.con", [("rem ObjectTemplate.aiTemplate 155_howie", "ObjectTemplate.aiTemplate 155_Howie")]),
+            ("objects/vehicles/air/uh-60l/objects.con", [("rem ObjectTemplate.aiTemplate ", "ObjectTemplate.aiTemplate ")]),
+            ("objects/vehicles/air/uh-60q/objects.con", [("rem ObjectTemplate.aiTemplate ", "ObjectTemplate.aiTemplate ")]),
+        ]:
+            cur_e = by_low.get(key)
+            if cur_e:
+                txt = rfa_tool.extract_entry(data, cur_e).decode("latin1", errors="replace")
+                new_txt = txt
+                for old_s, new_s in reps:
+                    new_txt = new_txt.replace(old_s, new_s)
+                if new_txt != txt:
+                    repls[cur_e[0]] = rfa_tool.crlf(new_txt)
 
         for e in entries:
             nl = e[0].lower().replace("\\", "/")
@@ -497,13 +861,12 @@ def apply_ai_and_cover(game_dir: str, backup_dir: str, dry_run: bool = False) ->
                     repls[e[0]] = new_txt.encode("latin1")
 
         if repls and not dry_run:
-            bk = os.path.join(backup_dir, "Mods", "DC_Final", "Archives", fn) if fn == "objects.rfa" else None
-            rfa_tool.patch_rfa(p, repls, backup_path=bk)
-        print(f"  {tag} DC_Final/{fn}: {len(repls)} AI/cover files updated")
+            rfa_tool.patch_rfa(dcf_obj, repls, backup_path=rfa_tool.backup_path_for(game_dir, backup_dir, dcf_obj))
+        print(f"  {tag} DC_Final/objects.rfa: {len(repls)} AI/cover files updated")
 
     # 5. DC & DC_Final level AI.con enhancements
     for mod in ["DesertCombat", "DC_Final"]:
-        ldir = _find_ci(game_dir, "Mods", mod, "Archives", "bf1942", "levels")
+        ldir = rfa_tool.find_ci(game_dir, "Mods", mod, "Archives", "bf1942", "levels")
         if not ldir:
             continue
         patched_lvls = 0
@@ -532,12 +895,13 @@ def apply_ai_and_cover(game_dir: str, backup_dir: str, dry_run: bool = False) ->
                     "AIBotManager.setLodLevelTicks 2 4 6\r\n"
                     "AIBotManager.setSensingQuotient 2 1",
                 )
+            txt = _dedupe_ai_con_lines(txt)
             if txt != orig_txt:
                 patched_lvls += 1
                 if not dry_run:
                     rfa_tool.patch_rfa(
                         p,
-                        {ai_entry[0]: _crlf(txt)},
-                        backup_path=os.path.join(backup_dir, "Mods", mod, "Levels", fn),
+                        {ai_entry[0]: rfa_tool.crlf(txt)},
+                        backup_path=rfa_tool.backup_path_for(game_dir, backup_dir, p),
                     )
         print(f"  {tag} {mod}/levels: {patched_lvls} level AI.con files updated")

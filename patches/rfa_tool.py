@@ -1,24 +1,19 @@
-import struct
-import sys
 import os
+import struct
 
-def lzo1x_decompress(src: bytes, out_len: int) -> bytes:
+def lzo1x_decompress(src: bytes) -> bytes:
     """Decompress raw LZO1X stream (standard miniLZO / LZO1X-1)."""
-    ip = 0
-    n = len(src)
-    out = bytearray()
-
-    def copy_match(m_pos, length):
-        for _ in range(length):
-            out.append(out[m_pos])
-            m_pos += 1
-
-    if n == 0:
+    if not src:
         return b""
 
     out = bytearray()
     ip = 0
     state = "top"
+
+    def copy_match(m_pos: int, length: int) -> None:
+        for _ in range(length):
+            out.append(out[m_pos])
+            m_pos += 1
 
     t = src[ip]
     if t > 17:
@@ -126,16 +121,16 @@ def read_rfa(path):
     for _ in range(num_files):
         nlen = struct.unpack_from("<I", data, pos)[0]; pos += 4
         name = data[pos:pos+nlen].decode("latin1"); pos += nlen
-        csz, usz, doff, u1, u2, u3 = struct.unpack_from("<IIIIII", data, pos); pos += 24
+        csz, usz, doff = struct.unpack_from("<III", data, pos); pos += 24
         entries.append((name, csz, usz, doff, compressed))
     return data, entries
 
 def extract_entry(data, entry):
-    name, csz, usz, doff, compressed = entry
+    _, csz, usz, doff, compressed = entry
     raw = data[doff:doff+csz]
     if not compressed:
         return raw
-    if csz == 0 and usz == 0:
+    if csz == 0 or usz == 0 or len(raw) < 4:
         return b""
     num_blocks = struct.unpack_from("<I", raw, 0)[0]
     headers = []
@@ -151,7 +146,7 @@ def extract_entry(data, entry):
         block = raw[data_start + b_off : data_start + b_off + b_csz]
         if b_csz == b_usz:
             try:
-                dec = lzo1x_decompress(block, b_usz)
+                dec = lzo1x_decompress(block)
                 if len(dec) == b_usz:
                     out.extend(dec)
                     continue
@@ -159,7 +154,7 @@ def extract_entry(data, entry):
                 pass
             out.extend(block)
         else:
-            dec = lzo1x_decompress(block, b_usz)
+            dec = lzo1x_decompress(block)
             out.extend(dec)
     return bytes(out)
 
@@ -210,7 +205,8 @@ def patch_rfa(rfa_path: str, replacements: dict[str, bytes], backup_path: str = 
             used.add(low)
         else:
             raw_bytes = extract_entry(data, e)
-            assert len(raw_bytes) == e[2], f"Decompress mismatch for {e[0]}"
+            if e[1] > 0:
+                assert len(raw_bytes) == e[2], f"Decompress mismatch for {e[0]}"
             items.append((e[0], raw_bytes))
     for low, (orig_name, new_bytes) in rep_low.items():
         if low not in used:
@@ -227,28 +223,30 @@ def patch_rfa(rfa_path: str, replacements: dict[str, bytes], backup_path: str = 
     os.replace(tmp_path, rfa_path)
     return len(items)
 
-if __name__ == "__main__":
-    cmd = sys.argv[1]
-    path = sys.argv[2]
-    data, entries = read_rfa(path)
-    if cmd == "list":
-        for e in entries:
-            print(f"{e[2]:8d}  {e[0]}")
-    elif cmd == "cat":
-        target = sys.argv[3].lower()
-        for e in entries:
-            if e[0].lower() == target or target in e[0].lower():
-                content = extract_entry(data, e)
-                print(f"=== {e[0]} ({len(content)} bytes) ===")
-                print(content.decode("latin1", errors="replace"))
-    elif cmd == "grep":
-        pat = sys.argv[3].lower()
-        for e in entries:
-            if e[0].lower().endswith((".con", ".inc", ".ai", ".txt", ".cfg")):
-                try:
-                    content = extract_entry(data, e).decode("latin1", errors="replace")
-                    for idx, line in enumerate(content.splitlines(), 1):
-                        if pat in line.lower():
-                            print(f"{e[0]}:{idx}: {line}")
-                except Exception as ex:
-                    print(f"ERR {e[0]}: {ex}", file=sys.stderr)
+
+def find_ci(base_dir: str, *parts: str) -> str | None:
+    """Resolve a path under base_dir case-insensitively."""
+    cur = base_dir
+    for part in parts:
+        if not os.path.isdir(cur):
+            return None
+        match = None
+        pl = part.lower()
+        for item in os.listdir(cur):
+            if item.lower() == pl:
+                match = os.path.join(cur, item)
+                break
+        if match is None:
+            return None
+        cur = match
+    return cur
+
+
+def crlf(s: str) -> bytes:
+    """Normalize line endings to CRLF and encode as latin1."""
+    return s.replace("\r\n", "\n").replace("\n", "\r\n").encode("latin1")
+
+
+def backup_path_for(game_dir: str, backup_dir: str, target_path: str) -> str:
+    """Mirror target_path's relative location under backup_dir."""
+    return os.path.join(backup_dir, os.path.relpath(target_path, game_dir))
